@@ -1,7 +1,10 @@
 import { useEffect, useContext, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { AudioContext } from '../context/AudioContext';
+import { AudioContext, AudioProgressContext } from '../context/AudioContext';
 import { StreamProxy } from '../services/nativeYtClient';
+import { shouldSyncMediaSessionState } from '../engine/mediaSessionSync.js';
+
+export { shouldSyncMediaSessionState };
 
 /**
  * useMediaSession Hook
@@ -12,13 +15,13 @@ export function useMediaSession() {
   const {
     currentTrack,
     isPlaying,
-    currentTime,
     duration,
     togglePlay,
     skipNext,
     skipPrev,
     seekTo,
   } = useContext(AudioContext);
+  const { currentTime } = useContext(AudioProgressContext);
 
   const actionsRef = useRef({
     togglePlay,
@@ -32,8 +35,17 @@ export function useMediaSession() {
 
   const lastNativeStateRef = useRef({
     isPlaying: null,
-    position: -10,
+    trackId: null,
+    position: 0,
     duration: 0,
+    syncedAtMs: NaN,
+  });
+  const lastWebStateRef = useRef({
+    isPlaying: null,
+    trackId: null,
+    position: 0,
+    duration: 0,
+    syncedAtMs: NaN,
   });
 
   useEffect(() => {
@@ -218,18 +230,22 @@ export function useMediaSession() {
     };
   }, []);
 
-  // 4. Update playback state and position state (Web + Native Android throttled to state changes & seeks)
+  // 4. Update playback state and position state (Web + Native Android using true drift/seek detection)
   useEffect(() => {
+    const pos = Number.isFinite(currentTime) ? Math.max(0, currentTime) : 0;
+    const dur = Number.isFinite(duration) && duration > 0 ? duration : 210;
+    const trackId = currentTrack?.videoId || currentTrack?.id || null;
+    const nowMs = Date.now();
+
     if (Capacitor.isNativePlatform() && currentTrack) {
-      const pos = Number.isFinite(currentTime) ? Math.max(0, currentTime) : 0;
-      const dur = Number.isFinite(duration) && duration > 0 ? duration : 210;
-      const last = lastNativeStateRef.current;
+      const check = shouldSyncMediaSessionState(
+        lastNativeStateRef.current,
+        { isPlaying, trackId, position: pos, duration: dur },
+        nowMs
+      );
 
-      const stateChanged = last.isPlaying !== isPlaying || Math.abs(last.duration - dur) > 1;
-      const positionJumped = Math.abs(pos - last.position) >= 4;
-
-      if (stateChanged || positionJumped) {
-        lastNativeStateRef.current = { isPlaying, position: pos, duration: dur };
+      if (check.shouldSync) {
+        lastNativeStateRef.current = check.nextState;
         try {
           StreamProxy.updatePlaybackState({
             isPlaying: Boolean(isPlaying),
@@ -245,6 +261,16 @@ export function useMediaSession() {
     if (typeof window === 'undefined' || !('mediaSession' in navigator)) {
       return;
     }
+
+    const webCheck = shouldSyncMediaSessionState(
+      lastWebStateRef.current,
+      { isPlaying, trackId, position: pos, duration: dur },
+      nowMs
+    );
+    if (!webCheck.shouldSync) {
+      return;
+    }
+    lastWebStateRef.current = webCheck.nextState;
 
     navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
 

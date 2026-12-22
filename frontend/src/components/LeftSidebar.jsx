@@ -40,7 +40,7 @@ export default function LeftSidebar() {
   const navItems = [
     { id: 'Home', label: 'Home', to: '/', icon: HomeIcon },
     { id: 'Search', label: 'Search', to: '/search', icon: SearchIcon },
-    { id: 'Magic Vibe', label: 'Magic Vibe', to: '/magic-vibe', badge: 'AI', icon: Sparkles },
+    { id: 'Magic Vibe', label: 'Recommendations', to: '/magic-vibe', icon: Sparkles },
     { id: 'Recents', label: 'Recents', to: '/recents', icon: Clock },
     { id: 'Followed artists', label: 'Followed artists', to: '/followed', icon: Users },
     { id: 'Downloaded', label: 'Downloaded', to: '/downloaded', icon: Download },

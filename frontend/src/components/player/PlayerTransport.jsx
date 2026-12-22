@@ -1,10 +1,13 @@
 import React from 'react';
+import { Sparkles, Loader2 } from 'lucide-react';
 
 export default function PlayerTransport({
   isPlaying,
   isEmptyPlayer,
   isAutoplayBlocked = false,
   isShuffle,
+  isMagicShuffle = false,
+  isMagicShuffleLoading = false,
   isRepeat,
   repeatMode = 'off',
   currentSeconds,
@@ -14,6 +17,7 @@ export default function PlayerTransport({
   formatTime,
   onTogglePlay,
   onToggleShuffle,
+  onToggleMagicShuffle,
   onToggleRepeat,
   onSkipPrev,
   onSkipNext,
@@ -28,8 +32,10 @@ export default function PlayerTransport({
           aria-label="Toggle shuffle"
           title="Toggle shuffle"
           className={`hidden md:inline-flex shrink-0 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-full items-center justify-center transition cursor-pointer ${
-            isShuffle
+            isShuffle && !isMagicShuffle
               ? 'text-[#1ED760] drop-shadow-[0_0_8px_rgba(30,215,96,0.6)]'
+              : isShuffle
+              ? 'text-[#1ED760]/80 hover:text-[#1ED760]'
               : 'text-[#8A8A8E] hover:text-white'
           }`}
         >
@@ -37,6 +43,26 @@ export default function PlayerTransport({
             <path strokeLinecap="round" strokeLinejoin="round" d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
           </svg>
         </button>
+
+        {/* Magic Shuffle (Desktop) */}
+        {typeof onToggleMagicShuffle === 'function' && (
+          <button
+            onClick={onToggleMagicShuffle}
+            aria-label={isMagicShuffle ? 'Disable Magic Shuffle' : 'Enable Magic Shuffle'}
+            title={isMagicShuffle ? 'Magic Shuffle ON (1 discovery every 5 songs)' : 'Magic Shuffle (1 discovery every 5 songs)'}
+            className={`hidden md:inline-flex shrink-0 min-w-[36px] min-h-[36px] rounded-full items-center justify-center transition cursor-pointer relative ${
+              isMagicShuffle
+                ? 'text-[#1ED760] bg-[#1ED760]/15 border border-[#1ED760]/40 drop-shadow-[0_0_8px_rgba(30,215,96,0.55)]'
+                : 'text-[#8A8A8E] hover:text-white'
+            }`}
+          >
+            {isMagicShuffleLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+          </button>
+        )}
 
         {/* Previous */}
         <button

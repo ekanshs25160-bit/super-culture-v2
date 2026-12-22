@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   ChevronDown,
   Heart,
@@ -10,18 +10,23 @@ import {
   Shuffle,
   Repeat,
   ListMusic,
-  Volume2,
   Sparkles,
+  Loader2,
+  ThumbsDown,
 } from 'lucide-react';
 import CoverImage from '../shared/CoverImage';
+import LyricsPanel from './LyricsPanel';
 
 export default function NowPlayingSheet({
   isOpen,
+  initialShowLyrics = false,
   onClose,
   currentTrack,
   isPlaying,
   isAutoplayBlocked,
   isShuffle,
+  isMagicShuffle = false,
+  isMagicShuffleLoading = false,
   isRepeat,
   repeatMode = 'off',
   isLiked,
@@ -35,12 +40,22 @@ export default function NowPlayingSheet({
   onSkipNext,
   onSeek,
   onToggleShuffle,
+  onToggleMagicShuffle,
+  onRemoveMagicShuffleTrack,
   onToggleRepeat,
   onToggleLike,
   onSelectTrack,
   onAddToPlaylist,
 }) {
   const [showQueue, setShowQueue] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(false);
+
+  useEffect(() => {
+    if (isOpen && initialShowLyrics) {
+      setShowLyrics(true);
+      setShowQueue(false);
+    }
+  }, [isOpen, initialShowLyrics]);
   const [dragOffset, setDragOffset] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const startYRef = useRef(0);
@@ -51,6 +66,7 @@ export default function NowPlayingSheet({
     setDragOffset(0);
     setIsDragging(false);
     setShowQueue(false);
+    setShowLyrics(false);
     onClose();
   };
 
@@ -105,7 +121,7 @@ export default function NowPlayingSheet({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="fixed inset-0 z-50 bg-[#0B0B0C]/98 backdrop-blur-3xl flex flex-col justify-between overflow-hidden select-none animate-in slide-in-from-bottom duration-300"
+      className="fixed inset-0 z-50 bg-[#0B0B0C]/98 md:backdrop-blur-3xl flex flex-col justify-between overflow-hidden select-none animate-in slide-in-from-bottom duration-300"
     >
       {/* 1. Header with Drag Handle & Close */}
       <div className="flex flex-col items-center shrink-0 w-full mb-3">
@@ -121,18 +137,32 @@ export default function NowPlayingSheet({
             <ChevronDown className="w-6 h-6" />
           </button>
 
-          <div className="text-center min-w-0 flex-1 px-1 sm:px-2">
-            <span className="meta-label text-[10px] text-[#1ED760] tracking-widest flex items-center justify-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#1ED760] animate-pulse" />
-              NOW PLAYING
-            </span>
-            <p className="text-xs text-[#8A8A8E] truncate max-w-[200px] mx-auto">
-              {showQueue ? 'Upcoming Queue' : (currentTrack.artist || 'Super Culture')}
+          <div className="text-center min-w-0 flex-1 px-1 sm:px-2 flex flex-col items-center">
+            <div className="inline-flex items-center p-0.5 rounded-full bg-white/10 border border-white/10">
+              <button
+                onClick={() => { setShowLyrics(false); setShowQueue(false); }}
+                className={`px-3 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider transition cursor-pointer ${
+                  !showLyrics ? 'bg-[#F4F4F2] text-[#0B0B0C]' : 'text-[#8A8A8E] hover:text-white'
+                }`}
+              >
+                Player
+              </button>
+              <button
+                onClick={() => { setShowLyrics(true); setShowQueue(false); }}
+                className={`px-3 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider transition cursor-pointer ${
+                  showLyrics ? 'bg-[#F4F4F2] text-[#0B0B0C]' : 'text-[#8A8A8E] hover:text-white'
+                }`}
+              >
+                Lyrics
+              </button>
+            </div>
+            <p className="text-[11px] text-[#8A8A8E] truncate max-w-[200px] mx-auto mt-1">
+              {showQueue ? 'Upcoming Queue' : showLyrics ? currentTrack.title : (currentTrack.artist || 'Super Culture')}
             </p>
           </div>
 
           <button
-            onClick={() => setShowQueue((prev) => !prev)}
+            onClick={() => { setShowQueue((prev) => !prev); setShowLyrics(false); }}
             aria-label={showQueue ? 'Show album artwork' : 'Show track queue'}
             className={`min-w-[40px] sm:min-w-[44px] min-h-[40px] sm:min-h-[44px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer ${
               showQueue
@@ -145,10 +175,22 @@ export default function NowPlayingSheet({
         </div>
       </div>
 
-      {/* 2. Main Middle Canvas (Album Art or Queue List) */}
+      {/* 2. Main Middle Canvas (Album Art, Queue List, or Synced Lyrics) */}
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-4 w-full max-w-md mx-auto overflow-hidden">
-        {showQueue ? (
-          <div className="w-full h-full flex flex-col min-h-0 bg-white/[0.03] border border-white/10 rounded-3xl p-4">
+        {showLyrics ? (
+          <div
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            className="w-full h-full flex flex-col min-h-0 bg-white/[0.03] border border-white/10 rounded-3xl p-4"
+          >
+            <LyricsPanel compact={true} />
+          </div>
+        ) : showQueue ? (
+          <div
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            className="w-full h-full flex flex-col min-h-0 bg-white/[0.03] border border-white/10 rounded-3xl p-4"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
               <span className="meta-label text-[10px] text-[#F4F4F2]">UP NEXT IN QUEUE</span>
               <span className="text-[10px] text-[#8A8A8E] font-mono">{queue?.length || 0} tracks</span>
@@ -216,12 +258,30 @@ export default function NowPlayingSheet({
                 <h2 className="text-base sm:text-lg md:text-xl font-bold text-[#F4F4F2] truncate select-text">
                   {currentTrack.title}
                 </h2>
-                <p className="text-xs sm:text-sm text-[#8A8A8E] truncate select-text mt-0.5">
-                  {currentTrack.artist}
-                </p>
+                <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
+                  <p className="text-xs sm:text-sm text-[#8A8A8E] truncate select-text">
+                    {currentTrack.artist}
+                  </p>
+                  {currentTrack._isMagicShuffle && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1ED760]/15 border border-[#1ED760]/30 text-[9px] font-medium text-[#1ED760] shrink-0">
+                      <Sparkles className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span>Magic Shuffle</span>
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {currentTrack._isMagicShuffle && typeof onRemoveMagicShuffleTrack === 'function' && (
+                  <button
+                    onClick={() => onRemoveMagicShuffleTrack(currentTrack.videoId || currentTrack.id)}
+                    aria-label="Not interested in this Magic Shuffle song"
+                    title="Not interested"
+                    className="min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] shrink-0 rounded-full bg-white/5 hover:bg-red-500/20 border border-white/10 flex items-center justify-center text-[#8A8A8E] hover:text-red-400 transition cursor-pointer active:scale-95"
+                  >
+                    <ThumbsDown className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   onClick={onToggleLike}
                   aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
@@ -269,20 +329,39 @@ export default function NowPlayingSheet({
           </div>
         </div>
 
-        {/* Primary Controls Row: Shuffle, Prev, Play/Pause, Next, Repeat */}
+        {/* Primary Controls Row: Shuffle, Magic Shuffle, Prev, Play/Pause, Next, Repeat */}
         <div className="flex items-center justify-between w-full mt-1.5 sm:mt-2 gap-1 sm:gap-2">
-          {/* Shuffle */}
-          <button
-            onClick={onToggleShuffle}
-            aria-label="Toggle shuffle"
-            className={`min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95 ${
-              isShuffle
-                ? 'text-[#1ED760]'
-                : 'text-[#8A8A8E] hover:text-white'
-            }`}
-          >
-            <Shuffle className="w-5 h-5" />
-          </button>
+          {/* Shuffle & Magic Shuffle */}
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              onClick={onToggleShuffle}
+              aria-label="Toggle shuffle"
+              className={`min-w-[36px] sm:min-w-[42px] min-h-[36px] sm:min-h-[42px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95 ${
+                isShuffle
+                  ? 'text-[#1ED760]'
+                  : 'text-[#8A8A8E] hover:text-white'
+              }`}
+            >
+              <Shuffle className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
+            {typeof onToggleMagicShuffle === 'function' && (
+              <button
+                onClick={onToggleMagicShuffle}
+                aria-label={isMagicShuffle ? 'Disable Magic Shuffle' : 'Enable Magic Shuffle'}
+                className={`min-w-[34px] sm:min-w-[38px] min-h-[34px] sm:min-h-[38px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95 ${
+                  isMagicShuffle
+                    ? 'text-[#1ED760] bg-[#1ED760]/15 border border-[#1ED760]/30'
+                    : 'text-[#8A8A8E] hover:text-white'
+                }`}
+              >
+                {isMagicShuffleLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                )}
+              </button>
+            )}
+          </div>
 
           {/* Skip Previous */}
           <button

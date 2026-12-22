@@ -112,9 +112,9 @@ export default function LibraryView() {
 
   const handlePlayCard = (pl) => {
     if (pl.tracks && pl.tracks.length > 0) {
-      playTrack(pl.tracks[0], pl.tracks);
+      playTrack(pl.tracks[0], pl.tracks, { origin: 'library' });
     } else if (pl.track) {
-      playTrack(pl.track);
+      playTrack(pl.track, { origin: 'library' });
     } else {
       showToast('No tracks in this playlist yet');
       navigate(`/library/${pl.id}`);
@@ -122,17 +122,17 @@ export default function LibraryView() {
   };
 
   return (
-    <div className="w-full h-full flex flex-col overflow-y-auto no-scrollbar px-2 py-1 pb-24">
+    <div className="w-full h-full flex flex-col overflow-y-auto overflow-x-hidden no-scrollbar px-2 py-1 pb-24">
       <PageHeader
         title="Library"
         meta="PERSONAL VAULT"
         subtitle="Manage your saved music, curated archives, and personalized playlists."
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto max-w-full min-w-0">
           <button
             onClick={() => navigate('/downloaded')}
             aria-label="View downloaded offline tracks"
-            className="sc-pill min-h-[36px] px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
+            className="sc-pill min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
           >
             <Download className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
             <span>Downloaded</span>
@@ -140,7 +140,7 @@ export default function LibraryView() {
           <button
             onClick={() => setIsCsvModalOpen(true)}
             aria-label="Import playlist from CSV file"
-            className="sc-pill min-h-[36px] px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
+            className="sc-pill min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
           >
             <Upload className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
             <span>Import CSV</span>
@@ -148,7 +148,7 @@ export default function LibraryView() {
           <button
             onClick={handleOpenImport}
             aria-label="Import playlist from text"
-            className="sc-pill min-h-[36px] px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
+            className="sc-pill min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
           >
             <FileText className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
             <span>Import Playlist</span>
@@ -156,7 +156,7 @@ export default function LibraryView() {
           <button
             onClick={handleCreateNew}
             aria-label="Create new playlist"
-            className="sc-pill min-h-[36px] px-3.5 py-1.5 bg-[#1ED760] hover:bg-[#22e868] text-[#0B0B0C] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shrink-0"
+            className="sc-pill min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-[#1ED760] hover:bg-[#22e868] text-[#0B0B0C] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shrink-0"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>New Playlist</span>
@@ -271,7 +271,7 @@ export default function LibraryView() {
       {loading ? (
         <Skeleton.Grid count={6} />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
+        <div className="flex flex-col gap-2 sm:grid sm:grid-cols-2 md:grid-cols-3 sm:gap-3.5">
           {allPlaylists.map((pl) => (
             <PlaylistCard
               key={pl.id}
@@ -279,6 +279,7 @@ export default function LibraryView() {
               subtitle={pl.subtitle}
               cover={pl.cover}
               tag={pl.tag}
+              compactMobile={true}
               isLikedSongs={pl.id === 'liked-songs'}
               onClick={() => navigate(`/library/${pl.id}`)}
               onPlay={() => handlePlayCard(pl)}

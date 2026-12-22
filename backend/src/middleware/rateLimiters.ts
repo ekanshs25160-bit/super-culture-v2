@@ -79,3 +79,17 @@ export const authRateLimiter = rateLimit({
     });
   },
 });
+
+// Polite limiter for MusicBrainz tag passthrough (/api/music/tags): 30 req/min per IP
+export const tagsRateLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 30, // 30 tag lookups per minute per IP
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: 'Too many tag lookup requests from this IP, please slow down.',
+      tags: [],
+    });
+  },
+});

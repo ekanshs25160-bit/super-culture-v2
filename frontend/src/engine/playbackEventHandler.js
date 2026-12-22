@@ -32,24 +32,47 @@ export const createPlaybackEventHandler = ({
   getSkipNext,
   getSkipTrack,
   onTrackEnded,
+  handleTrackEnded,
   setIsPlaying,
   showToast,
   onEngineFallback,
   pauseVideo,
   retryStream,
   onUnrecoverable,
+  telemetry = null,
 } = {}) => {
   let currentVideoId = null;
   let lastPlayerInstance = null;
 
   const onPlaying = () => {
     currentTrackPlayStart = Date.now();
+    telemetry?.setBuffering?.(false);
+    telemetry?.setPlaying?.(true);
     setIsPlaying?.(true);
   };
 
   const onPaused = () => {
     currentTrackPlayStart = null;
+    telemetry?.setPlaying?.(false);
     setIsPlaying?.(false);
+  };
+
+  const onBuffering = () => {
+    telemetry?.setBuffering?.(true);
+  };
+
+  const onSeeking = () => {
+    telemetry?.setSeeking?.(true);
+  };
+
+  const onSeeked = () => {
+    telemetry?.setSeeking?.(false);
+  };
+
+  const onDurationChange = (durationSeconds) => {
+    if (typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds > 0) {
+      telemetry?.setDurationMs?.(Math.round(durationSeconds * 1000));
+    }
   };
 
   const handleAudioError = (e, playerInstance) => {
@@ -164,6 +187,18 @@ export const createPlaybackEventHandler = ({
     onPaused,
     handlePaused: onPaused,
 
+    onBuffering,
+    handleBuffering: onBuffering,
+
+    onSeeking,
+    handleSeeking: onSeeking,
+
+    onSeeked,
+    handleSeeked: onSeeked,
+
+    onDurationChange,
+    handleDurationChange: onDurationChange,
+
     handleStateChange: (state, playerInstance) => {
       if (playerInstance) {
         lastPlayerInstance = playerInstance;
@@ -177,6 +212,7 @@ export const createPlaybackEventHandler = ({
         }
         const repMode = getRepeatMode ? getRepeatMode() : (getIsRepeat && getIsRepeat() ? 'one' : 'off');
         if (repMode === 'one') {
+          telemetry?.onLoop?.();
           if (playerInstance && typeof playerInstance.seekTo === 'function') {
             playerInstance.seekTo(0);
           }
@@ -184,8 +220,13 @@ export const createPlaybackEventHandler = ({
             playerInstance.playVideo();
           }
         } else {
-          const skipNext = getSkipNext?.();
-          if (skipNext) skipNext();
+          telemetry?.flush?.({ endedNaturally: true });
+          if (typeof handleTrackEnded === 'function') {
+            handleTrackEnded(playerInstance);
+          } else {
+            const skipNext = getSkipNext?.();
+            if (skipNext) skipNext();
+          }
         }
         return;
       }
@@ -195,9 +236,11 @@ export const createPlaybackEventHandler = ({
       } else if (state === PlayerState.PAUSED) {
         onPaused();
       } else if (state === PlayerState.BUFFERING) {
-        // Keep active playing state during buffering
+        // Keep active playing UI state during buffering while pausing monotonic telemetry stopwatch
+        onBuffering();
       } else if (state === PlayerState.CUED) {
         currentTrackPlayStart = null;
+        telemetry?.setPlaying?.(false);
         setIsPlaying?.(false);
       }
     },

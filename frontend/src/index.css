@@ -200,6 +200,40 @@ body, html {
   height: 4px !important;
 }
 
+/* Pause all infinite CSS animations while app/tab is hidden in the background */
+.app-hidden *,
+.app-hidden *::before,
+.app-hidden *::after {
+  animation-play-state: paused !important;
+}
+
+/* Replace expensive GPU backdrop-filter blurs on mobile viewports & native Capacitor WebView */
+@media (max-width: 768px) {
+  .sc-oled-bar {
+    background: rgba(11, 11, 12, 0.96);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .sc-pill {
+    background: rgba(24, 24, 27, 0.92);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+.is-native-mobile .sc-oled-bar {
+  background: rgba(11, 11, 12, 0.96);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.is-native-mobile .sc-pill {
+  background: rgba(24, 24, 27, 0.92);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 /* Subtle Scrollbar Styling */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

@@ -1,5 +1,5 @@
 import { useEffect, useContext, useRef } from 'react';
-import { AudioContext } from '../context/AudioContext';
+import { AudioContext, AudioProgressContext } from '../context/AudioContext';
 import { handleKeyboardShortcut } from '../utils/keyboardShortcuts.js';
 
 export function useDesktopShortcuts() {
@@ -8,7 +8,6 @@ export function useDesktopShortcuts() {
     skipNext,
     skipPrev,
     seekTo,
-    currentTime,
     duration,
     volume,
     setVolumeLevel,
@@ -16,6 +15,7 @@ export function useDesktopShortcuts() {
     toggleRepeat,
     showToast,
   } = useContext(AudioContext);
+  const { currentTime } = useContext(AudioProgressContext);
 
   const stateRef = useRef({
     togglePlay,

@@ -979,9 +979,20 @@ export async function getArtist(name, limit = 60) {
 }
 
 /**
- * Native Up Next lookup via https://music.youtube.com/youtubei/v1/next
+ * Native Up Next / Related lookup via https://music.youtube.com/youtubei/v1/next
+ * and https://music.youtube.com/youtubei/v1/browse ("You might also like").
+ *
+ * Mirrors backend `ytService.getUpNext()`:
+ * 1. Fetches `/youtubei/v1/next` to locate the Related tab's `browseEndpoint.browseId`,
+ *    then calls `/youtubei/v1/browse` to parse ~20 genuinely related songs.
+ * 2. Falls back to the `/next` queue `playlistPanelVideoRenderer` items only when Related
+ *    returns 0 tracks.
+ * 3. Returns `{ tracks: [] }` on empty/error (never injecting unrelated hardcoded home shelves)
+ *    so `candidates.js` can fall back cleanly to stale local cache.
  */
 export async function getUpNext(videoId) {
+  if (!videoId) return { tracks: [] };
+
   const tracks = [];
   const seenIds = new Set([videoId]);
 
@@ -998,13 +1009,90 @@ export async function getUpNext(videoId) {
       }
     );
 
-    const panelContents =
+    const tabs =
       res?.data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
-        ?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer
-        ?.content?.playlistPanelRenderer?.contents || [];
+        ?.watchNextTabbedResultsRenderer?.tabs || [];
+
+    // 1. Primary: Related tab -> /youtubei/v1/browse -> "You might also like" songs
+    const relatedTab = tabs.find(
+      (t) =>
+        /related/i.test(String(t?.tabRenderer?.title || '')) ||
+        t?.tabRenderer?.endpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
+          ?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_TRACK_RELATED'
+    );
+    const relatedBrowseId = relatedTab?.tabRenderer?.endpoint?.browseEndpoint?.browseId;
+
+    if (relatedBrowseId) {
+      try {
+        const browseRes = await httpPost(
+          'https://music.youtube.com/youtubei/v1/browse?prettyPrint=false',
+          YTM_HEADERS,
+          {
+            context: YTM_CONTEXT,
+            browseId: relatedBrowseId,
+          }
+        );
+
+        const sections =
+          browseRes?.data?.contents?.sectionListRenderer?.contents ||
+          browseRes?.data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer
+            ?.content?.sectionListRenderer?.contents ||
+          [];
+
+        const getSectionHeaderTitle = (sec) => {
+          const shelf = sec?.musicCarouselShelfRenderer || sec?.musicShelfRenderer;
+          const headerRuns =
+            shelf?.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs ||
+            shelf?.header?.musicShelfBasicHeaderRenderer?.title?.runs ||
+            shelf?.title?.runs ||
+            [];
+          return headerRuns.map((r) => r?.text || '').join('').trim();
+        };
+
+        const getSectionContents = (sec) =>
+          sec?.musicCarouselShelfRenderer?.contents ||
+          sec?.musicShelfRenderer?.contents ||
+          [];
+
+        const songSection =
+          sections.find((sec) => {
+            const title = getSectionHeaderTitle(sec);
+            return (
+              /you might also like|similar|related songs/i.test(title) &&
+              getSectionContents(sec).some((e) => Boolean(e?.musicResponsiveListItemRenderer))
+            );
+          }) ||
+          sections.find((sec) =>
+            getSectionContents(sec).some((e) => Boolean(e?.musicResponsiveListItemRenderer))
+          );
+
+        for (const entry of getSectionContents(songSection)) {
+          const renderer = entry?.musicResponsiveListItemRenderer;
+          if (!renderer) continue;
+          const parsed = parseMusicResponsiveTrack(renderer);
+          if (!parsed?.videoId || seenIds.has(parsed.videoId)) continue;
+          seenIds.add(parsed.videoId);
+          tracks.push(parsed);
+        }
+      } catch (browseErr) {
+        console.warn(
+          '[nativeYtClient] getUpNext related browse fallback:',
+          browseErr?.message || browseErr
+        );
+      }
+    }
+
+    if (tracks.length > 0) {
+      return { tracks };
+    }
+
+    // 2. Fallback: watch-next queue playlistPanelVideoRenderer items
+    const panelContents =
+      tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content?.playlistPanelRenderer
+        ?.contents || [];
 
     for (const item of panelContents) {
-      const p = item.playlistPanelVideoRenderer;
+      const p = item?.playlistPanelVideoRenderer;
       if (!p?.videoId || seenIds.has(p.videoId)) continue;
       seenIds.add(p.videoId);
 
@@ -1040,18 +1128,135 @@ export async function getUpNext(videoId) {
     console.warn('[nativeYtClient] getUpNext error:', err.message || err);
   }
 
-  if (tracks.length === 0) {
-    const defaultShelves = getCuratedHomeShelves();
-    const allTracks = defaultShelves.shelves.flatMap((s) => s.items);
-    for (const t of allTracks) {
-      if (!seenIds.has(t.videoId)) {
-        seenIds.add(t.videoId);
-        tracks.push(t);
+  return { tracks };
+}
+
+/**
+ * Native YouTube Music search suggestions via
+ * https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false
+ */
+export async function getSearchSuggestions(query) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return { suggestions: [] };
+
+  const suggestions = [];
+  const seen = new Set();
+
+  try {
+    const res = await httpPost(
+      'https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false',
+      YTM_HEADERS,
+      {
+        context: YTM_CONTEXT,
+        input: trimmed,
       }
+    );
+
+    const sections = res?.data?.contents || [];
+    for (const sec of sections) {
+      const items = sec?.searchSuggestionsSectionRenderer?.contents || [];
+      for (const entry of items) {
+        const runs = entry?.searchSuggestionRenderer?.suggestion?.runs || [];
+        const text = runs.map((r) => r?.text || '').join('').trim();
+        if (!text) continue;
+        const key = text.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        suggestions.push(text);
+        if (suggestions.length >= 8) return { suggestions };
+      }
+    }
+  } catch (err) {
+    console.warn('[nativeYtClient] getSearchSuggestions error:', err?.message || err);
+  }
+
+  return { suggestions };
+}
+
+/**
+ * Native YouTube Music plain lyrics lookup via /next -> Lyrics tab -> /browse.
+ */
+export async function getLyrics(videoId, { title = '', artist = '', _allowSearchFallback = true } = {}) {
+  if (!videoId) return null;
+  try {
+    const res = await httpPost(
+      'https://music.youtube.com/youtubei/v1/next?prettyPrint=false',
+      YTM_HEADERS,
+      {
+        context: YTM_CONTEXT,
+        videoId,
+        isAudioOnly: true,
+      }
+    );
+
+    const tabs =
+      res?.data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+        ?.watchNextTabbedResultsRenderer?.tabs || [];
+
+    const lyricsTab = tabs.find(
+      (t) =>
+        t?.tabRenderer?.endpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
+          ?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_TRACK_LYRICS' ||
+        /lyrics/i.test(String(t?.tabRenderer?.title || ''))
+    );
+
+    const browseId = lyricsTab?.tabRenderer?.endpoint?.browseEndpoint?.browseId;
+    if (browseId) {
+      const browseRes = await httpPost(
+        'https://music.youtube.com/youtubei/v1/browse?prettyPrint=false',
+        YTM_HEADERS,
+        {
+          context: YTM_CONTEXT,
+          browseId,
+        }
+      );
+
+      const data = browseRes?.data || {};
+      const sections =
+        data?.contents?.sectionListRenderer?.contents ||
+        data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+          ?.sectionListRenderer?.contents ||
+        [];
+
+      const extractRuns = (shelf) => {
+        const desc = shelf?.description;
+        if (Array.isArray(desc?.runs)) {
+          return desc.runs.map((r) => r?.text || '').join('').trim();
+        }
+        if (typeof desc?.simpleText === 'string') return desc.simpleText.trim();
+        return '';
+      };
+
+      // Handle both sectionListRenderer nesting and a direct musicDescriptionShelfRenderer
+      const candidates = [
+        ...sections.map((sec) => sec?.musicDescriptionShelfRenderer),
+        data?.contents?.musicDescriptionShelfRenderer,
+      ];
+      for (const shelf of candidates) {
+        const text = extractRuns(shelf);
+        if (text) {
+          return { plainLyrics: text, source: 'ytmusic' };
+        }
+      }
+    }
+  } catch (err) {
+    console.debug('[nativeYtClient] getLyrics skipped:', err?.message || err);
+  }
+
+  // Fallback: if unofficial upload lacks a Lyrics tab, search once for the official song track
+  if (_allowSearchFallback && title && title.trim()) {
+    try {
+      const sr = await search(`${title} ${artist}`.trim(), 3);
+      const alt = sr?.tracks?.find((t) => t?.videoId && t.videoId !== videoId);
+      if (alt?.videoId) {
+        return await getLyrics(alt.videoId, { _allowSearchFallback: false });
+      }
+    } catch (searchErr) {
+      console.debug('[nativeYtClient] getLyrics search fallback skipped:', searchErr?.message || searchErr);
     }
   }
 
-  return { tracks };
+  return null;
 }
 
 /**
@@ -1078,6 +1283,8 @@ export default {
   getProxySecret,
   setNativeProxySecretForTesting,
   search,
+  getSearchSuggestions,
+  getLyrics,
   getHomeShelves,
   getArtist,
   getUpNext,

@@ -52,8 +52,9 @@ Super Culture is available across three environments depending on how you listen
   * Fluid Flexbox layouts and Android 15 (`targetSdk 36`) edge-to-edge safe-area insets ensure controls remain accessible even under large OS font and display scaling.
 * **Offline Downloads & `.m4a` Export:**
   * Cache tracks for zero-internet playback in the **Downloaded** view (stored on-device on Android and in **IndexedDB** on Desktop Web, with one-click `.m4a` file export on desktop).
-* **AI Discovery & Magic Vibe (Web/Backend):**
-  * Generate personalized queues and mood-based recommendations powered by the Google Gemini API.
+* **On-Device Recommendations Tab (Desktop Web & Standalone Android):**
+  * Mood-aware taste engine (repurposed from Magic Vibe, keeping the `/magic-vibe` route backwards-compatible) running inside a Web Worker with `localStorage` / `@capacitor/preferences` eviction protection.
+  * Supports starter seed artists (cold start), dynamic **"Made for your `<mood>` mood"** & **"Because you liked `<Track>`"** shelves, stale-mood confirmation, instant reserve-pool dismissal backfill, lock-screen-safe **Autoplay**, optional off-by-default **MusicBrainz** mood tags (`<= 1 req/s`), and **Settings → Recommendations & Privacy** controls (JSON export/import, clear history vs. clear everything, and on-demand `Recall@50` / session quality checks).
 
 ---
 
@@ -86,6 +87,7 @@ Super Culture shares a single React codebase (`frontend/src/`) across Web and An
 | **Search, Shelves & Up-Next** | `backend/src/controllers/musicController.ts` | `frontend/src/services/nativeYtClient.js` |
 | **Background / Media Controls** | Browser `navigator.mediaSession` (`useMediaSession.js`) | `MediaPlaybackService.kt` + `StreamProxyPlugin.kt` |
 | **Playlists, Likes & History** | Backend SQLite (`backend/src/db/schema.ts`) | On-device persistence (`useLibraryStore.js`) |
+| **Recommendations Engine** | Web Worker + IndexedDB + `localStorage` mirror + `/api/music/tags` passthrough | Web Worker + IndexedDB + `@capacitor/preferences` mirror + `CapacitorHttp` |
 | **Offline Audio Storage** | Browser IndexedDB + `.m4a` download | On-device storage |
 
 ---
@@ -158,10 +160,10 @@ npx cap sync android
 ```
 Running Tests
 ```bash
-# Backend unit & integration tests (Vitest)
+# Backend unit & integration tests (node:test)
 npm test --prefix backend
 
-# Frontend unit tests (Vitest — player engine, CSV parser, shuffle/repeat, offline store, updates)
+# Frontend unit & E2E tests (node:test — player engine, CSV parser, shuffle/repeat, offline store, updates, recommendation Steps 1–8)
 npm test --prefix frontend
 
 # Android Kotlin unit & security tests (JUnit — LocalStreamProxy range matrix, SSRF guard, WakeLock)

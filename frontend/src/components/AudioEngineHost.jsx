@@ -1,10 +1,11 @@
 import { useEffect, useState, useRef, memo, useContext } from 'react';
-import { AudioContext } from '../context/AudioContext';
+import { AudioContext, AudioProgressContext } from '../context/AudioContext';
 import { useUiStore } from '../store/useUiStore';
 import { AudioElementPlayer } from '../engine/AudioElementPlayer';
 import { resolveEffectiveEngine, isMobileDevice } from '../engine/PlayerConstants';
 import { createPlaybackEventHandler } from '../engine/playbackEventHandler';
 import { bindAudioPlayerLoadTracking, syncAudioEngineTrack } from '../engine/trackTransitionSync';
+import { getTelemetry } from '../recommendation/runtime';
 import YouTubePlayer from './YouTubePlayer';
 
 export const COMPAT_MODE_NOTICE = 'Compatibility mode: lock-screen and background playback are unavailable for this track.';
@@ -13,7 +14,6 @@ const AudioEngineHost = memo(function AudioEngineHost() {
   const {
     currentTrack,
     queue,
-    currentTime,
     isPlaying,
     setPlayerRef,
     skipTrack,
@@ -26,6 +26,7 @@ const AudioEngineHost = memo(function AudioEngineHost() {
     handleTrackEnded,
     showToast,
   } = useContext(AudioContext);
+  const { currentTime } = useContext(AudioProgressContext);
 
   const {
     playbackEngine,
@@ -112,8 +113,10 @@ const AudioEngineHost = memo(function AudioEngineHost() {
       getSkipNext: () => skipNext,
       getSkipTrack: () => skipTrack,
       onTrackEnded: () => handleTrackEnded?.(),
+      handleTrackEnded: () => handleTrackEnded?.(),
       setIsPlaying,
       showToast,
+      telemetry: getTelemetry(),
       pauseVideo: () => audioPlayerRef.current?.pauseVideo(),
       // Unrecoverable <audio> failure (502 on load, 403 / stall mid-track, or throttled upstream):
       // hand the same track to the YouTube IFrame at the specified offset instead of skipping it.
@@ -236,6 +239,30 @@ const AudioEngineHost = memo(function AudioEngineHost() {
       player.on('onPaused', () => {
         if (handlerRef.current) {
           handlerRef.current.onPaused?.();
+        }
+      });
+
+      player.on('onBuffering', () => {
+        if (handlerRef.current) {
+          handlerRef.current.onBuffering?.();
+        }
+      });
+
+      player.on('onSeeking', () => {
+        if (handlerRef.current) {
+          handlerRef.current.onSeeking?.();
+        }
+      });
+
+      player.on('onSeeked', () => {
+        if (handlerRef.current) {
+          handlerRef.current.onSeeked?.();
+        }
+      });
+
+      player.on('onDurationChange', (durationSeconds) => {
+        if (handlerRef.current) {
+          handlerRef.current.onDurationChange?.(durationSeconds);
         }
       });
 

@@ -160,6 +160,160 @@ export class UserController {
   }
 
   /**
+   * Update playlist name and/or description
+   * PATCH /api/library/playlists/:playlistId
+   */
+  public async updatePlaylist(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = (req.headers['x-guest-id'] as string) || 'default-user';
+      const { playlistId } = req.params;
+      const { name, description } = req.body || {};
+
+      if (!playlistId) {
+        res.status(400).json({ error: 'playlistId parameter is required' });
+        return;
+      }
+
+      const db = getDatabase();
+      const playlist = db
+        .prepare('SELECT id, name, description, cover_url as coverUrl, created_at as createdAt, updated_at as updatedAt FROM playlists WHERE id = ? AND user_id = ?')
+        .get(playlistId, userId) as any;
+
+      if (!playlist) {
+        res.status(404).json({ error: 'Playlist not found' });
+        return;
+      }
+
+      let nextName = playlist.name;
+      if (name !== undefined) {
+        if (typeof name !== 'string' || !name.trim()) {
+          res.status(400).json({ error: 'Playlist name must be a non-empty string' });
+          return;
+        }
+        nextName = name.trim().slice(0, 120);
+      }
+
+      let nextDescription = playlist.description || '';
+      if (description !== undefined) {
+        if (typeof description !== 'string') {
+          res.status(400).json({ error: 'Playlist description must be a string' });
+          return;
+        }
+        nextDescription = description.slice(0, 500);
+      }
+
+      db.prepare(`
+        UPDATE playlists
+        SET name = ?, description = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND user_id = ?
+      `).run(nextName, nextDescription, playlistId, userId);
+
+      const updated = db
+        .prepare('SELECT id, name, description, cover_url as coverUrl, created_at as createdAt, updated_at as updatedAt FROM playlists WHERE id = ? AND user_id = ?')
+        .get(playlistId, userId) as any;
+
+      res.status(200).json({
+        status: 'success',
+        playlist: updated,
+      });
+    } catch (error: any) {
+      console.error('[UserController] updatePlaylist error:', error);
+      res.status(500).json({ error: 'Failed to update playlist' });
+    }
+  }
+
+  /**
+   * Reorder tracks inside a playlist by videoId order
+   * PUT /api/library/playlists/:playlistId/tracks/reorder
+   */
+  public async reorderPlaylistTracks(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = (req.headers['x-guest-id'] as string) || 'default-user';
+      const { playlistId } = req.params;
+      const { videoIds } = req.body || {};
+
+      if (!playlistId) {
+        res.status(400).json({ error: 'playlistId parameter is required' });
+        return;
+      }
+
+      if (!Array.isArray(videoIds)) {
+        res.status(400).json({ error: 'videoIds array is required' });
+        return;
+      }
+
+      const db = getDatabase();
+      const playlist = db
+        .prepare('SELECT id FROM playlists WHERE id = ? AND user_id = ?')
+        .get(playlistId, userId) as any;
+
+      if (!playlist) {
+        res.status(404).json({ error: 'Playlist not found' });
+        return;
+      }
+
+      const existingRows = db
+        .prepare('SELECT id, video_id as videoId, position FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC, added_at ASC')
+        .all(playlistId) as Array<{ id: string; videoId: string; position: number }>;
+
+      const rowsByVideoId = new Map<string, string[]>();
+      for (const row of existingRows) {
+        const list = rowsByVideoId.get(row.videoId) || [];
+        list.push(row.id);
+        rowsByVideoId.set(row.videoId, list);
+      }
+
+      const orderedIds: string[] = [];
+      for (const vid of videoIds) {
+        if (typeof vid !== 'string') continue;
+        const bucket = rowsByVideoId.get(vid);
+        if (bucket && bucket.length > 0) {
+          const rowId = bucket.shift()!;
+          orderedIds.push(rowId);
+        }
+      }
+      // Append any remaining tracks not referenced in videoIds so nothing is lost
+      for (const row of existingRows) {
+        if (!orderedIds.includes(row.id)) {
+          orderedIds.push(row.id);
+        }
+      }
+
+      const updatePosStmt = db.prepare(
+        'UPDATE playlist_tracks SET position = ? WHERE id = ? AND playlist_id = ?'
+      );
+
+      const executeReorder = () => {
+        for (let i = 0; i < orderedIds.length; i += 1) {
+          updatePosStmt.run(i, orderedIds[i], playlistId);
+        }
+        db.prepare('UPDATE playlists SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(playlistId);
+      };
+
+      if (typeof (db as any).transaction === 'function') {
+        (db as any).transaction(executeReorder)();
+      } else {
+        db.exec('BEGIN');
+        try {
+          executeReorder();
+          db.exec('COMMIT');
+        } catch (txErr) {
+          db.exec('ROLLBACK');
+          throw txErr;
+        }
+      }
+
+      res.status(200).json({
+        status: 'success',
+        count: orderedIds.length,
+      });
+    } catch (error: any) {
+      console.error('[UserController] reorderPlaylistTracks error:', error);
+      res.status(500).json({ error: 'Failed to reorder playlist tracks' });
+    }
+  }
+
+  /**
    * Add multiple tracks to a playlist in batch (CSV import or bulk operations)
    * POST /api/library/playlists/:playlistId/tracks/batch
    */

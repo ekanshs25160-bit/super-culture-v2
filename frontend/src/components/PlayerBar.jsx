@@ -1,7 +1,7 @@
 import { useContext, useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Heart, Plus, SlidersHorizontal, Play, Pause } from 'lucide-react';
-import { AudioContext } from '../context/AudioContext';
+import { Heart, Plus, Play, Pause, Sparkles, ThumbsDown, Mic2 } from 'lucide-react';
+import { AudioContext, AudioProgressContext } from '../context/AudioContext';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useUiStore } from '../store/useUiStore';
 import { apiClient } from '../services/api';
@@ -9,6 +9,7 @@ import PlayerTransport from './player/PlayerTransport';
 import PlayerUtilities from './player/PlayerUtilities';
 import PlayerTray from './player/PlayerTray';
 import NowPlayingSheet from './player/NowPlayingSheet';
+import LyricsPanel from './player/LyricsPanel';
 import CoverImage from './shared/CoverImage';
 
 const formatTime = (sec) => {
@@ -20,11 +21,12 @@ const formatTime = (sec) => {
 
 export default function PlayerBar() {
   const {
-    currentTrack, queue, isPlaying, currentTime, duration, volume,
-    isShuffle, isRepeat, repeatMode, isEmptyPlayer, toastMessage, playTrack,
+    currentTrack, queue, isPlaying, duration, volume,
+    isShuffle, isMagicShuffle, isMagicShuffleLoading, isRepeat, repeatMode, isEmptyPlayer, toastMessage, playTrack,
     togglePlay, skipNext, skipPrev, seekTo, setVolumeLevel,
-    toggleShuffle, toggleRepeat, showToast, unlock,
+    toggleShuffle, toggleMagicShuffle, removeMagicShuffleTrack, toggleRepeat, showToast, unlock,
   } = useContext(AudioContext);
+  const { currentTime } = useContext(AudioProgressContext);
 
   const isLiked = useLibraryStore((s) => s.isLiked(currentTrack?.videoId || currentTrack?.id));
   const toggleLike = useLibraryStore((s) => s.toggleLike);
@@ -39,6 +41,8 @@ export default function PlayerBar() {
   const [serverUpNext, setServerUpNext] = useState(null);
   const [isTrayOpen, setIsTrayOpen] = useState(false);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
+  const [openSheetToLyrics, setOpenSheetToLyrics] = useState(false);
+  const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const lastLoggedRef = useRef(null);
 
   // Close tray on click outside
@@ -107,7 +111,7 @@ export default function PlayerBar() {
     }
     if (isEmptyPlayer || !currentTrack) {
       if (queue && queue.length > 0) {
-        playTrack(queue[0]);
+        playTrack(queue[0], { origin: 'queue' });
         return;
       }
     }
@@ -126,7 +130,7 @@ export default function PlayerBar() {
     if (queue.length > 1) {
       handleSkipNext();
     } else if (serverUpNext) {
-      playTrack(serverUpNext);
+      playTrack(serverUpNext, { origin: 'autoplay' });
     } else {
       handleSkipNext();
     }
@@ -169,10 +173,13 @@ export default function PlayerBar() {
             isOpen={isTrayOpen}
             trayRef={trayRef}
             isShuffle={isShuffle}
+            isMagicShuffle={isMagicShuffle}
+            isMagicShuffleLoading={isMagicShuffleLoading}
             isRepeat={isRepeat}
             repeatMode={repeatMode}
             volumePct={volumePct}
             onToggleShuffle={toggleShuffle}
+            onToggleMagicShuffle={toggleMagicShuffle}
             onToggleRepeat={toggleRepeat}
             onVolumeClick={handleVolumeClick}
             onAddToPlaylist={(e) => {
@@ -225,6 +232,19 @@ export default function PlayerBar() {
               className="flex items-center gap-1 sm:gap-2 shrink-0"
               onClick={(e) => e.stopPropagation()}
             >
+              {currentTrack && (
+                <button
+                  onClick={() => {
+                    setOpenSheetToLyrics(true);
+                    setIsSheetOpen(true);
+                  }}
+                  aria-label="Open synced lyrics"
+                  className="min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95 text-[#8A8A8E] hover:text-[#1ED760]"
+                >
+                  <Mic2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+
               {currentTrack && (
                 <button
                   onClick={handleLikeClick}
@@ -281,17 +301,39 @@ export default function PlayerBar() {
                     <p id="player-title" className="text-xs sm:text-sm font-semibold text-[#F4F4F2] truncate">
                       {currentTrack.title}
                     </p>
-                    <p
-                      id="player-artist"
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p
+                        id="player-artist"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (currentTrack.artist) navigate(`/artist/${encodeURIComponent(currentTrack.artist)}`);
+                        }}
+                        className="text-[11px] sm:text-xs text-[#8A8A8E] truncate hover:underline hover:text-[#1ED760] transition cursor-pointer"
+                      >
+                        {currentTrack.artist}
+                      </p>
+                      {currentTrack._isMagicShuffle && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1ED760]/15 border border-[#1ED760]/30 text-[9px] font-medium text-[#1ED760] shrink-0">
+                          <Sparkles className="w-2.5 h-2.5" aria-hidden="true" />
+                          <span>Magic Shuffle</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {currentTrack._isMagicShuffle && (
+                    <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (currentTrack.artist) navigate(`/artist/${encodeURIComponent(currentTrack.artist)}`);
+                        removeMagicShuffleTrack(currentTrack.videoId || currentTrack.id);
                       }}
-                      className="text-[11px] sm:text-xs text-[#8A8A8E] truncate hover:underline hover:text-[#1ED760] transition cursor-pointer"
+                      aria-label="Not interested in this Magic Shuffle song"
+                      title="Remove Magic Shuffle track"
+                      className="flex min-w-[36px] min-h-[36px] rounded-full bg-white/10 hover:bg-red-500/20 border border-white/20 items-center justify-center text-[#8A8A8E] hover:text-red-400 transition shrink-0 cursor-pointer"
                     >
-                      {currentTrack.artist}
-                    </p>
-                  </div>
+                      <ThumbsDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
 
                   <button
                     id="like-btn"
@@ -336,6 +378,8 @@ export default function PlayerBar() {
               isEmptyPlayer={isEmptyPlayer}
               isAutoplayBlocked={isAutoplayBlocked}
               isShuffle={isShuffle}
+              isMagicShuffle={isMagicShuffle}
+              isMagicShuffleLoading={isMagicShuffleLoading}
               isRepeat={isRepeat}
               repeatMode={repeatMode}
               currentSeconds={currentSeconds}
@@ -345,6 +389,7 @@ export default function PlayerBar() {
               formatTime={formatTime}
               onTogglePlay={handleMasterPlay}
               onToggleShuffle={toggleShuffle}
+              onToggleMagicShuffle={toggleMagicShuffle}
               onToggleRepeat={toggleRepeat}
               onSkipPrev={handleSkipPrev}
               onSkipNext={handleSkipNext}
@@ -359,20 +404,38 @@ export default function PlayerBar() {
                 volumePct={volumePct}
                 onNextClick={handleNextClick}
                 onVolumeClick={handleVolumeClick}
+                isLyricsOpen={isLyricsOpen}
+                onToggleLyrics={() => setIsLyricsOpen((prev) => !prev)}
               />
             </div>
           </div>
         </div>
       </footer>
 
+      {/* Desktop Slide-Over Synced Lyrics Panel */}
+      {isLyricsOpen && (
+        <aside
+          aria-label="Synced lyrics"
+          className="hidden md:flex fixed top-16 right-4 bottom-24 w-[360px] max-w-[90vw] z-50 rounded-3xl bg-[#111114]/96 border border-white/15 shadow-2xl p-4 flex-col min-h-0"
+        >
+          <LyricsPanel onClose={() => setIsLyricsOpen(false)} />
+        </aside>
+      )}
+
       {/* Full-screen Now-Playing Sheet for Mobile */}
       <NowPlayingSheet
         isOpen={isSheetOpen}
-        onClose={() => setIsSheetOpen(false)}
+        initialShowLyrics={openSheetToLyrics}
+        onClose={() => {
+          setIsSheetOpen(false);
+          setOpenSheetToLyrics(false);
+        }}
         currentTrack={currentTrack}
         isPlaying={isPlaying}
         isAutoplayBlocked={isAutoplayBlocked}
         isShuffle={isShuffle}
+        isMagicShuffle={isMagicShuffle}
+        isMagicShuffleLoading={isMagicShuffleLoading}
         isRepeat={isRepeat}
         repeatMode={repeatMode}
         isLiked={isLiked}
@@ -388,10 +451,12 @@ export default function PlayerBar() {
           seekTo(sec);
         }}
         onToggleShuffle={toggleShuffle}
+        onToggleMagicShuffle={toggleMagicShuffle}
+        onRemoveMagicShuffleTrack={removeMagicShuffleTrack}
         onToggleRepeat={toggleRepeat}
         onToggleLike={handleLikeClick}
         onSelectTrack={(track) => {
-          playTrack(track);
+          playTrack(track, { origin: 'queue' });
         }}
         onAddToPlaylist={() => {
           if (currentTrack) openAddToPlaylist(currentTrack);

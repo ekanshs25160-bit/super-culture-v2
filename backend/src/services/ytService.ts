@@ -768,19 +768,89 @@ export class YouTubeService {
 
   public async getUpNext(videoId: string): Promise<TrackMeta[]> {
     const client = await this.getClient();
-    const upNext = await client.music.getUpNext(videoId);
     const tracks: TrackMeta[] = [];
+    const seenIds = new Set<string>([videoId]);
+
+    // Primary: YouTube Music "Related" ("You might also like") returns ~20 genuinely
+    // similar tracks even without user cookies, whereas unauthenticated `/next` (`getUpNext`)
+    // often returns only a handful of unrelated trending/nursery-rhyme items.
+    try {
+      const related: any = await client.music.getRelated(videoId);
+      const sections: any[] = Array.isArray(related?.contents) ? related.contents : [];
+      const songSection =
+        sections.find((s) =>
+          /you might also like|similar|related songs/i.test(
+            String(s?.header?.title?.text || s?.title?.text || '')
+          )
+        ) ||
+        sections.find(
+          (s) =>
+            Array.isArray(s?.contents) &&
+            s.contents.some((it: any) => it?.type === 'MusicResponsiveListItem' && (it?.id || it?.video_id))
+        );
+
+      const relItems: any[] = Array.isArray(songSection?.contents) ? songSection.contents : [];
+      for (const item of relItems) {
+        const id = item?.id || item?.video_id;
+        if (!id || typeof id !== 'string' || seenIds.has(id)) continue;
+        seenIds.add(id);
+
+        const title = item?.title?.text || item?.title || 'Unknown Title';
+        const artist =
+          (Array.isArray(item?.artists) &&
+            item.artists
+              .map((a: any) => a?.name)
+              .filter(Boolean)
+              .join(', ')) ||
+          (typeof item?.author === 'string' ? item.author : item?.author?.name) ||
+          'Unknown Artist';
+        const rawThumb =
+          item?.thumbnail?.contents?.[0]?.url ||
+          item?.thumbnail?.[0]?.url ||
+          item?.thumbnails?.[0]?.url;
+
+        tracks.push({
+          videoId: id,
+          title,
+          artist,
+          duration: item?.duration?.seconds,
+          durationFormatted: item?.duration?.text,
+          thumbnailUrl: upscaleThumbnail(rawThumb),
+          album: item?.album?.name,
+        });
+      }
+    } catch (err: any) {
+      console.warn('[YouTubeService] getRelated failed, falling back to getUpNext:', err?.message || err);
+    }
+
+    if (tracks.length > 0) {
+      return tracks;
+    }
+
+    // Fallback: youtubei.js v18 PlaylistPanelVideo uses `video_id` and `thumbnail` (not `id` / `thumbnails`).
+    const upNext = await client.music.getUpNext(videoId);
     const contents = upNext.contents || [];
 
     for (const item of contents) {
       const song = item as any;
-      if (!song.id || song.id === videoId) continue;
+      const id = song.video_id || song.id;
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
 
-      const rawThumb = song.thumbnails?.[0]?.url;
+      const rawThumb = song.thumbnail?.[0]?.url || song.thumbnails?.[0]?.url;
+      const artist =
+        (Array.isArray(song.artists) &&
+          song.artists
+            .map((a: any) => a?.name)
+            .filter(Boolean)
+            .join(', ')) ||
+        (typeof song.author === 'string' ? song.author : song.author?.name) ||
+        'Unknown Artist';
+
       tracks.push({
-        videoId: song.id,
+        videoId: id,
         title: song.title?.text || song.title || 'Unknown Title',
-        artist: song.artists?.[0]?.name || 'Unknown Artist',
+        artist,
         duration: song.duration?.seconds,
         durationFormatted: song.duration?.text,
         thumbnailUrl: upscaleThumbnail(rawThumb),
@@ -789,6 +859,105 @@ export class YouTubeService {
     }
 
     return tracks;
+  }
+
+  public async getSearchSuggestions(query: string): Promise<string[]> {
+    const trimmed = String(query || '').trim();
+    if (!trimmed) return [];
+
+    try {
+      const client = await this.getClient();
+      const raw: any = await client.music.getSearchSuggestions(trimmed);
+      const suggestions: string[] = [];
+      const seen = new Set<string>();
+
+      const pushText = (val: any) => {
+        const text = typeof val === 'string'
+          ? val.trim()
+          : typeof val?.text === 'string'
+          ? val.text.trim()
+          : typeof val?.toString === 'function' && val.toString() !== '[object Object]'
+          ? String(val.toString()).trim()
+          : '';
+        if (!text) return;
+        const key = text.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        suggestions.push(text);
+      };
+
+      const sections: any[] = Array.isArray(raw) ? raw : [];
+      for (const section of sections) {
+        const contents: any[] = Array.isArray(section?.contents) ? section.contents : [];
+        for (const item of contents) {
+          pushText(item?.suggestion?.text || item?.suggestion || item?.title?.text || item?.title);
+          if (suggestions.length >= 8) return suggestions;
+        }
+      }
+
+      return suggestions.slice(0, 8);
+    } catch (err: any) {
+      console.warn('[YouTubeService] getSearchSuggestions error:', err?.message || err);
+      return [];
+    }
+  }
+
+  public async getLyrics(
+    videoId: string,
+    fallbackMeta?: { title?: string; artist?: string }
+  ): Promise<{ plainLyrics: string; source: 'ytmusic' } | null> {
+    const cleanId = String(videoId || '').trim();
+    if (!cleanId) return null;
+
+    const extractText = (res: any): string => {
+      const desc: any = res?.description;
+      if (typeof desc?.text === 'string' && desc.text.trim()) {
+        return desc.text.trim();
+      }
+      if (Array.isArray(desc?.runs)) {
+        return desc.runs.map((r: any) => r?.text || '').join('').trim();
+      }
+      if (typeof desc?.toString === 'function') {
+        const s = String(desc.toString()).trim();
+        return s === '[object Object]' ? '' : s;
+      }
+      return '';
+    };
+
+    let client: any = null;
+    try {
+      client = await this.getClient();
+      if (typeof client?.music?.getLyrics === 'function') {
+        const res: any = await client.music.getLyrics(cleanId);
+        const text = extractText(res);
+        if (text) {
+          return { plainLyrics: text, source: 'ytmusic' };
+        }
+      }
+    } catch (err: any) {
+      console.debug('[YouTubeService] getLyrics unavailable:', err?.message || err);
+    }
+
+    // Fallback: if unofficial upload lacks a Lyrics tab, search once for the official song track
+    const fallbackTitle = String(fallbackMeta?.title || '').trim();
+    if (fallbackTitle && client && typeof client?.music?.search === 'function' && typeof client?.music?.getLyrics === 'function') {
+      try {
+        const q = `${fallbackTitle} ${String(fallbackMeta?.artist || '').trim()}`.trim();
+        const searchRes = await this.search(q, 3);
+        const alt = searchRes?.tracks?.find((t) => t?.videoId && t.videoId !== cleanId);
+        if (alt?.videoId) {
+          const altRes: any = await client.music.getLyrics(alt.videoId);
+          const altText = extractText(altRes);
+          if (altText) {
+            return { plainLyrics: altText, source: 'ytmusic' };
+          }
+        }
+      } catch (err: any) {
+        console.debug('[YouTubeService] getLyrics search fallback unavailable:', err?.message || err);
+      }
+    }
+
+    return null;
   }
 }
 
