@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useEffect, useState, useRef, useCallback } from 'react';
+import { createContext, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import playbackPersistence from '../services/playbackPersistence';
 import { apiClient } from '../services/api';
 import { useUiStore } from '../store/useUiStore';
@@ -23,13 +23,17 @@ import {
   toPlayableTrack,
 } from '../recommendation/uiHelpers';
 
+export const AudioProgressContext = createContext({
+  currentTime: 0,
+  progress: 0,
+  duration: 0,
+});
+
 export const AudioContext = createContext({
   currentTrack: null,
   currentTrackIndex: 0,
   queue: [],
   isPlaying: false,
-  currentTime: 0,
-  progress: 0,
   duration: 0,
   volume: 0.74,
   isShuffle: false,
@@ -182,23 +186,24 @@ export const AudioProvider = ({ children }) => {
     }
   }, [isPlaying]);
 
-  // Persist state to localStorage on track, queue, or control setting changes
+  // Persist full state to localStorage only on actual state changes, pause, visibilitychange (hidden), pagehide, and beforeunload.
+  // Never serialize the full queue on a 5-second interval.
   useEffect(() => {
     playbackPersistence.save({
       currentTrack,
       queue,
       originalQueue,
       volume,
-      currentTime,
+      currentTime: stateRef.current.currentTime,
       isShuffle,
       isMagicShuffle,
       isRepeat,
       repeatMode,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTrack, queue, originalQueue, volume, isShuffle, isMagicShuffle, isRepeat, repeatMode]); // Note: currentTime excluded from direct dependency to prevent 500ms disk thrashing
+  }, [currentTrack, queue, originalQueue, volume, isPlaying, isShuffle, isMagicShuffle, isRepeat, repeatMode]);
 
-  // Periodic 5-second state persistence while playing + pagehide / visibilitychange listeners (for mobile background preservation)
+  // Lightweight 30-second position-only persistence while visible + pagehide / visibilitychange listeners
   useEffect(() => {
     const saveCurrentPlaybackState = () => {
       const cur = stateRef.current;
@@ -215,11 +220,11 @@ export const AudioProvider = ({ children }) => {
       });
     };
 
-    const interval = setInterval(() => {
-      if (stateRef.current.isPlaying) {
-        saveCurrentPlaybackState();
+    const posInterval = setInterval(() => {
+      if (stateRef.current.isPlaying && document.visibilityState === 'visible') {
+        playbackPersistence.savePosition(stateRef.current.currentTime);
       }
-    }, 5000);
+    }, 30000);
 
     const handlePageHide = () => {
       saveCurrentPlaybackState();
@@ -228,21 +233,26 @@ export const AudioProvider = ({ children }) => {
 
     const handleVisibilityChange = () => {
       const isHidden = document.visibilityState === 'hidden';
+      document.body.classList.toggle('app-hidden', isHidden);
       getTelemetry().onVisibilityChange(isHidden);
       if (isHidden) {
         saveCurrentPlaybackState();
       }
     };
 
+    // Sync initial class
+    document.body.classList.toggle('app-hidden', document.visibilityState === 'hidden');
+
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handlePageHide);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      clearInterval(interval);
+      clearInterval(posInterval);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.body.classList.remove('app-hidden');
       saveCurrentPlaybackState();
     };
   }, []);
@@ -819,6 +829,7 @@ export const AudioProvider = ({ children }) => {
     if (isEmptyPlayer) return;
     const target = Math.max(0, Math.min(seconds, duration || 252));
     setCurrentTime(target);
+    playbackPersistence.savePosition(target);
 
     if (playerRef.current && typeof playerRef.current.seekTo === 'function') {
       try {
@@ -1236,91 +1247,170 @@ export const AudioProvider = ({ children }) => {
     showToast(`Mood Updated: I feel ${label} today`);
   }, [showToast]);
 
-  // Polling playback time & duration while playing
+  // Polling playback time & duration while playing AND visible (paused immediately when hidden)
   useEffect(() => {
-    if (isPlaying && isPlayerReady) {
-      if (progressIntervalRef.current) clearInterval(progressIntervalRef.current);
-
-      progressIntervalRef.current = setInterval(() => {
-        if (playerRef.current && typeof playerRef.current.getCurrentTime === 'function') {
-          try {
-            const time = playerRef.current.getCurrentTime();
-            const dur = playerRef.current.getDuration();
-            if (typeof time === 'number' && !isNaN(time)) {
-              setCurrentTime(time);
-            }
-            if (typeof dur === 'number' && !isNaN(dur) && dur > 0) {
-              setDuration(dur);
-              getTelemetry().setDurationMs(Math.round(dur * 1000));
-            }
-          } catch {
-            // Polling might occasionally throw if player is buffering or reloading
+    const sampleOnce = () => {
+      if (playerRef.current && typeof playerRef.current.getCurrentTime === 'function') {
+        try {
+          const time = playerRef.current.getCurrentTime();
+          const dur = playerRef.current.getDuration();
+          if (typeof time === 'number' && !isNaN(time)) {
+            setCurrentTime(time);
           }
+          if (typeof dur === 'number' && !isNaN(dur) && dur > 0) {
+            setDuration(dur);
+            getTelemetry().setDurationMs(Math.round(dur * 1000));
+          }
+        } catch {
+          // Polling might occasionally throw if player is buffering or reloading
         }
-      }, 500);
-    } else {
-      if (progressIntervalRef.current) clearInterval(progressIntervalRef.current);
-    }
+      }
+    };
+
+    const stopPolling = () => {
+      if (progressIntervalRef.current) {
+        clearInterval(progressIntervalRef.current);
+        progressIntervalRef.current = null;
+      }
+    };
+
+    const startPolling = () => {
+      stopPolling();
+      if (isPlaying && isPlayerReady && document.visibilityState !== 'hidden') {
+        progressIntervalRef.current = setInterval(sampleOnce, 500);
+      }
+    };
+
+    const handleVis = () => {
+      if (document.visibilityState === 'hidden') {
+        stopPolling();
+      } else {
+        sampleOnce();
+        startPolling();
+      }
+    };
+
+    startPolling();
+    document.addEventListener('visibilitychange', handleVis);
 
     return () => {
-      if (progressIntervalRef.current) clearInterval(progressIntervalRef.current);
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVis);
     };
   }, [isPlaying, isPlayerReady]);
 
+  const progressContextValue = useMemo(
+    () => ({
+      currentTime,
+      progress: currentTime,
+      duration,
+    }),
+    [currentTime, duration]
+  );
+
+  const audioContextValue = useMemo(
+    () => ({
+      currentTrack,
+      currentTrackIndex,
+      queue,
+      isPlaying,
+      duration,
+      volume,
+      isShuffle,
+      isMagicShuffle,
+      isMagicShuffleLoading,
+      isRepeat,
+      repeatMode,
+      autoplayRecsEnabled,
+      originalQueue,
+      isEmptyPlayer,
+      toastMessage,
+      isLiked,
+      isAiDjActive,
+      privacyMode,
+      activeMood,
+      unlock,
+      playSelectedTrack,
+      playTrack,
+      enableShuffleForQueue,
+      addToQueue,
+      setAutoplayRecsEnabled,
+      skipTrack,
+      handleTrackEnded,
+      togglePlay,
+      skipNext,
+      skipPrev,
+      skipPrevious: skipPrev,
+      seekTo,
+      setVolumeLevel,
+      toggleShuffle,
+      toggleMagicShuffle,
+      removeMagicShuffleTrack,
+      toggleRepeat,
+      toggleEmptyPlayer,
+      toggleLikeTrack,
+      toggleAiDj,
+      setPrivacyMode,
+      setMood,
+      showToast,
+      setPlayerRef,
+      setPlayerReady,
+      setIsPlaying,
+    }),
+    [
+      currentTrack,
+      currentTrackIndex,
+      queue,
+      isPlaying,
+      duration,
+      volume,
+      isShuffle,
+      isMagicShuffle,
+      isMagicShuffleLoading,
+      isRepeat,
+      repeatMode,
+      autoplayRecsEnabled,
+      originalQueue,
+      isEmptyPlayer,
+      toastMessage,
+      isLiked,
+      isAiDjActive,
+      privacyMode,
+      activeMood,
+      unlock,
+      playSelectedTrack,
+      playTrack,
+      enableShuffleForQueue,
+      addToQueue,
+      setAutoplayRecsEnabled,
+      skipTrack,
+      handleTrackEnded,
+      togglePlay,
+      skipNext,
+      skipPrev,
+      seekTo,
+      setVolumeLevel,
+      toggleShuffle,
+      toggleMagicShuffle,
+      removeMagicShuffleTrack,
+      toggleRepeat,
+      toggleEmptyPlayer,
+      toggleLikeTrack,
+      toggleAiDj,
+      setPrivacyMode,
+      setMood,
+      showToast,
+      setPlayerRef,
+      setPlayerReady,
+      setIsPlaying,
+    ]
+  );
+
   return (
-    <AudioContext.Provider
-      value={{
-        currentTrack,
-        currentTrackIndex,
-        queue,
-        isPlaying,
-        currentTime,
-        progress: currentTime, // backwards-compatible alias
-        duration,
-        volume,
-        isShuffle,
-        isMagicShuffle,
-        isMagicShuffleLoading,
-        isRepeat,
-        repeatMode,
-        autoplayRecsEnabled,
-        originalQueue,
-        isEmptyPlayer,
-        toastMessage,
-        isLiked,
-        isAiDjActive,
-        privacyMode,
-        activeMood,
-        unlock,
-        playSelectedTrack,
-        playTrack,
-        enableShuffleForQueue,
-        addToQueue,
-        setAutoplayRecsEnabled,
-        skipTrack,
-        handleTrackEnded,
-        togglePlay,
-        skipNext,
-        skipPrev,
-        skipPrevious: skipPrev,
-        seekTo,
-        setVolumeLevel,
-        toggleShuffle,
-        toggleMagicShuffle,
-        removeMagicShuffleTrack,
-        toggleRepeat,
-        toggleEmptyPlayer,
-        toggleLikeTrack,
-        toggleAiDj,
-        setPrivacyMode,
-        setMood,
-        showToast,
-        setPlayerRef,
-        setPlayerReady,
-        setIsPlaying,
-      }}
-    >
-      {children}
+    <AudioContext.Provider value={audioContextValue}>
+      <AudioProgressContext.Provider value={progressContextValue}>
+        {children}
+      </AudioProgressContext.Provider>
     </AudioContext.Provider>
   );
 };

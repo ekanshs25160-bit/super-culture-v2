@@ -110,7 +110,7 @@ export default function NowPlayingSheet({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="fixed inset-0 z-50 bg-[#0B0B0C]/98 backdrop-blur-3xl flex flex-col justify-between overflow-hidden select-none animate-in slide-in-from-bottom duration-300"
+      className="fixed inset-0 z-50 bg-[#0B0B0C]/98 md:backdrop-blur-3xl flex flex-col justify-between overflow-hidden select-none animate-in slide-in-from-bottom duration-300"
     >
       {/* 1. Header with Drag Handle & Close */}
       <div className="flex flex-col items-center shrink-0 w-full mb-3">

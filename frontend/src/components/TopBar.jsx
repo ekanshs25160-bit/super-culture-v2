@@ -12,6 +12,51 @@ import CoverImage from './shared/CoverImage';
 
 const RECENT_SEARCHES_KEY = 'super_culture_recent_searches';
 
+function TelemetryClock({ modeLabel }) {
+  const [localTime, setLocalTime] = useState(() => new Date().toTimeString().split(' ')[0]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1280px)') : null;
+    let timer = null;
+
+    const stop = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const sync = () => {
+      const isDesktop = mq ? mq.matches : true;
+      const isVisible = document.visibilityState === 'visible';
+      stop();
+      if (isDesktop && isVisible) {
+        setLocalTime(new Date().toTimeString().split(' ')[0]);
+        timer = setInterval(() => {
+          setLocalTime(new Date().toTimeString().split(' ')[0]);
+        }, 1000);
+      }
+    };
+
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    mq?.addEventListener?.('change', sync);
+
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', sync);
+      mq?.removeEventListener?.('change', sync);
+    };
+  }, []);
+
+  return (
+    <span id="mode-telemetry" className="meta-label text-[#F4F4F2]/90">
+      {`${modeLabel} • LOCAL ${localTime || '12:00:00'}`}
+    </span>
+  );
+}
+
 function saveRecentSearchTerm(term) {
   const clean = String(term || '').trim();
   if (!clean) return;
@@ -53,7 +98,6 @@ export default function TopBar() {
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
-  const [localTime, setLocalTime] = useState('');
 
   const notifRef = useRef(null);
   const settingsRef = useRef(null);
@@ -118,14 +162,6 @@ export default function TopBar() {
 
     return () => clearTimeout(timer);
   }, [searchVal, isSuggestOpen]);
-
-  // Update clock every second for telemetry chip
-  useEffect(() => {
-    const updateTime = () => setLocalTime(new Date().toTimeString().split(' ')[0]);
-    updateTime();
-    const timer = setInterval(updateTime, 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Track Fullscreen changes
   useEffect(() => {
@@ -229,17 +265,11 @@ export default function TopBar() {
     }
   };
 
-  const getTelemetryStatus = () => {
-    let modeLabel = 'PUBLIC MODE';
-    if (isAiDjActive) {
-      modeLabel = 'AI DJ ACTIVE';
-    } else {
-      const active = mode || privacyMode;
-      if (active === 'private') {
-        modeLabel = 'PRIVATE SESSION';
-      }
-    }
-    return `${modeLabel} • LOCAL ${localTime || '12:00:00'}`;
+  const getTelemetryModeLabel = () => {
+    if (isAiDjActive) return 'AI DJ ACTIVE';
+    const active = mode || privacyMode;
+    if (active === 'private') return 'PRIVATE SESSION';
+    return 'PUBLIC MODE';
   };
 
   const currentMode = mode || privacyMode;
@@ -376,9 +406,7 @@ export default function TopBar() {
       {/* Center Active Mode Pill (Desktop OLED Pill) */}
       <div id="ai-status-banner" className="hidden xl:flex items-center gap-2.5 px-3.5 py-1.5 sc-pill shadow-[0_4px_20px_rgba(0,0,0,0.85)] shrink-0">
         <span className="w-1.5 h-1.5 rounded-full bg-[#1ED760] glow-green-sm animate-pulse" aria-hidden="true" />
-        <span id="mode-telemetry" className="meta-label text-[#F4F4F2]/90">
-          {getTelemetryStatus()}
-        </span>
+        <TelemetryClock modeLabel={getTelemetryModeLabel()} />
       </div>
 
       {/* Right: Segmented Pill "Public | Private" + Utility Pill + Fullscreen */}

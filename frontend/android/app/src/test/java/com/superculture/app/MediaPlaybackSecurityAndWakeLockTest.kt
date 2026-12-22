@@ -18,11 +18,26 @@ class MediaPlaybackSecurityAndWakeLockTest {
     }
 
     @Test
-    fun `verifies 5 minute pause release timeout constant`() {
+    fun `verifies 30 second pause release timeout constant`() {
         assertEquals(
-            "Pause release timeout must be exactly 5 minutes (300,000 ms)",
-            5 * 60 * 1000L,
+            "Pause release timeout must be exactly 30 seconds (30,000 ms)",
+            30 * 1000L,
             MediaPlaybackService.PAUSE_RELEASE_TIMEOUT_MS
+        )
+    }
+
+    @Test
+    fun `verifies MediaPlaybackService does not acquire WifiLock`() {
+        val serviceFile = File("src/main/java/com/superculture/app/MediaPlaybackService.kt")
+        assertTrue("MediaPlaybackService.kt should exist", serviceFile.exists())
+        val content = serviceFile.readText()
+        assertFalse(
+            "MediaPlaybackService must not acquire WIFI_MODE_FULL_LOW_LATENCY",
+            content.contains("WIFI_MODE_FULL_LOW_LATENCY")
+        )
+        assertFalse(
+            "MediaPlaybackService must not acquire WifiLock",
+            content.contains("createWifiLock")
         )
     }
 

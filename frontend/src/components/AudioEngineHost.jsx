@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, memo, useContext } from 'react';
-import { AudioContext } from '../context/AudioContext';
+import { AudioContext, AudioProgressContext } from '../context/AudioContext';
 import { useUiStore } from '../store/useUiStore';
 import { AudioElementPlayer } from '../engine/AudioElementPlayer';
 import { resolveEffectiveEngine, isMobileDevice } from '../engine/PlayerConstants';
@@ -14,7 +14,6 @@ const AudioEngineHost = memo(function AudioEngineHost() {
   const {
     currentTrack,
     queue,
-    currentTime,
     isPlaying,
     setPlayerRef,
     skipTrack,
@@ -27,6 +26,7 @@ const AudioEngineHost = memo(function AudioEngineHost() {
     handleTrackEnded,
     showToast,
   } = useContext(AudioContext);
+  const { currentTime } = useContext(AudioProgressContext);
 
   const {
     playbackEngine,

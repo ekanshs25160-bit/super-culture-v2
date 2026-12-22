@@ -1,5 +1,5 @@
 import { useEffect, useRef, memo, useContext } from 'react';
-import { AudioContext } from '../context/AudioContext';
+import { AudioContext, AudioProgressContext } from '../context/AudioContext';
 import { useUiStore } from '../store/useUiStore';
 import { createPlaybackEventHandler } from '../engine/playbackEventHandler';
 import { getTelemetry } from '../recommendation/runtime';
@@ -12,7 +12,6 @@ import {
 const YouTubePlayer = memo(function YouTubePlayer() {
   const {
     currentTrack,
-    currentTime,
     setPlayerRef,
     skipTrack,
     skipNext,
@@ -25,6 +24,7 @@ const YouTubePlayer = memo(function YouTubePlayer() {
     handleTrackEnded,
     showToast,
   } = useContext(AudioContext);
+  const { currentTime } = useContext(AudioProgressContext);
 
   const setAutoplayBlocked = useUiStore((s) => s.setAutoplayBlocked);
 

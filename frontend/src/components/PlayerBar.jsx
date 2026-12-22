@@ -1,7 +1,7 @@
 import { useContext, useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Heart, Plus, Play, Pause, Sparkles, ThumbsDown } from 'lucide-react';
-import { AudioContext } from '../context/AudioContext';
+import { AudioContext, AudioProgressContext } from '../context/AudioContext';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useUiStore } from '../store/useUiStore';
 import { apiClient } from '../services/api';
@@ -20,11 +20,12 @@ const formatTime = (sec) => {
 
 export default function PlayerBar() {
   const {
-    currentTrack, queue, isPlaying, currentTime, duration, volume,
+    currentTrack, queue, isPlaying, duration, volume,
     isShuffle, isMagicShuffle, isMagicShuffleLoading, isRepeat, repeatMode, isEmptyPlayer, toastMessage, playTrack,
     togglePlay, skipNext, skipPrev, seekTo, setVolumeLevel,
     toggleShuffle, toggleMagicShuffle, removeMagicShuffleTrack, toggleRepeat, showToast, unlock,
   } = useContext(AudioContext);
+  const { currentTime } = useContext(AudioProgressContext);
 
   const isLiked = useLibraryStore((s) => s.isLiked(currentTrack?.videoId || currentTrack?.id));
   const toggleLike = useLibraryStore((s) => s.toggleLike);

@@ -13,7 +13,6 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -50,7 +49,7 @@ class MediaPlaybackService : Service() {
         const val EXTRA_POSITION = "extra_position"
 
         const val WAKELOCK_TIMEOUT_MS = 10 * 60 * 1000L // 10 minutes
-        const val PAUSE_RELEASE_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
+        const val PAUSE_RELEASE_TIMEOUT_MS = 30 * 1000L // 30 seconds
         const val ACTION_REFRESH_WAKELOCK = "com.superculture.app.ACTION_REFRESH_WAKELOCK"
 
         @Volatile
@@ -136,7 +135,6 @@ class MediaPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val artworkExecutor = Executors.newSingleThreadExecutor()
 
@@ -152,7 +150,7 @@ class MediaPlaybackService : Service() {
 
     private val delayedReleaseRunnable = Runnable {
         if (!currentIsPlaying) {
-            Log.i(TAG, "Paused for > 5 minutes; releasing wake locks and stopping foreground mode.")
+            Log.i(TAG, "Paused for > 30 seconds; releasing wake lock and stopping foreground mode.")
             releaseLocks()
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -272,6 +270,8 @@ class MediaPlaybackService : Service() {
             }
 
             ACTION_UPDATE_STATE -> {
+                val prevIsPlaying = currentIsPlaying
+                val prevDurationMs = currentDurationMs
                 currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
                 val posSec = intent.getDoubleExtra(EXTRA_POSITION, -1.0)
                 if (posSec >= 0) {
@@ -286,13 +286,17 @@ class MediaPlaybackService : Service() {
                 if (currentIsPlaying) {
                     acquireLocks()
                 } else {
-                    // Hold wake lock across brief pauses / track transitions; release only after 5 min
+                    // Hold wake lock briefly across track transitions; release after 30s pause
                     mainHandler.postDelayed(delayedReleaseRunnable, PAUSE_RELEASE_TIMEOUT_MS)
                 }
 
-                updateMediaSessionMetadata()
+                if (currentDurationMs != prevDurationMs) {
+                    updateMediaSessionMetadata()
+                }
                 updateMediaSessionPlaybackState()
-                ensureForeground()
+                if (!isForegroundStarted || currentIsPlaying != prevIsPlaying) {
+                    ensureForeground()
+                }
             }
 
             else -> {
@@ -330,21 +334,6 @@ class MediaPlaybackService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "Could not create WakeLock: ${e.message}")
         }
-
-        try {
-            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            val wifiMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-            } else {
-                @Suppress("DEPRECATION")
-                WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            }
-            wifiLock = wm?.createWifiLock(wifiMode, "SuperCulture::MediaPlaybackWifiLock")?.apply {
-                setReferenceCounted(false)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not create WifiLock: ${e.message}")
-        }
     }
 
     fun acquireLocks() {
@@ -353,24 +342,12 @@ class MediaPlaybackService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "WakeLock acquire error: ${e.message}")
         }
-        try {
-            if (wifiLock?.isHeld == false) {
-                wifiLock?.acquire()
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "WifiLock acquire error: ${e.message}")
-        }
     }
 
     private fun releaseLocks() {
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
-            }
-        } catch (_: Exception) {}
-        try {
-            if (wifiLock?.isHeld == true) {
-                wifiLock?.release()
             }
         } catch (_: Exception) {}
     }
