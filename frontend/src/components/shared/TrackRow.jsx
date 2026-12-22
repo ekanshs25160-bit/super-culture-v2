@@ -8,7 +8,7 @@ import { formatDuration } from '../../utils/csvPlaylistParser';
 import CoverImage from './CoverImage';
 
 /**
- * Reusable TrackRow component across Search, Library, Playlist, Genre, Recents & Magic Vibe.
+ * Reusable TrackRow component across Search, Library, Playlist, Genre, Recents & Recommendations.
  * Ensures consistent design tokens, buttons with aria-labels, and optimistic like states.
  * Event bubbling is strictly stopped on action buttons so clicking Like, Add, or Artist does not trigger playback.
  */
@@ -16,6 +16,8 @@ export default function TrackRow({
   track,
   index,
   queue,
+  origin = 'user_pick',
+  onPlay,
   onAddToPlaylist,
   onRemove,
   showIndex = true,
@@ -46,8 +48,10 @@ export default function TrackRow({
     }
     if (isCurrent) {
       togglePlay();
+    } else if (typeof onPlay === 'function') {
+      onPlay(track, queue);
     } else {
-      playTrack(track, queue);
+      playTrack(track, queue, { origin });
     }
   };
 

@@ -100,3 +100,49 @@ export function syncAudioEngineTrack({
 
   return false;
 }
+
+/**
+ * Normalizes flexible `playTrack(track, optionsOrQueue, maybeOptions)` arguments
+ * while preserving full backwards compatibility with legacy `playTrack(track, customQueue)` callers.
+ *
+ * Supported call forms:
+ * - `playTrack(track)`
+ * - `playTrack(track, customQueueArray)`
+ * - `playTrack(track, { origin, queue })`
+ * - `playTrack(track, customQueueArray, { origin })`
+ */
+export function parsePlayTrackArgs(customQueueOrOptions = null, maybeOptions = null) {
+  let customQueue = null;
+  let origin = 'user_pick';
+
+  if (Array.isArray(customQueueOrOptions)) {
+    customQueue = customQueueOrOptions;
+    if (
+      maybeOptions &&
+      typeof maybeOptions === 'object' &&
+      typeof maybeOptions.origin === 'string' &&
+      maybeOptions.origin.trim()
+    ) {
+      origin = maybeOptions.origin.trim();
+    }
+  } else if (customQueueOrOptions && typeof customQueueOrOptions === 'object') {
+    if (Array.isArray(customQueueOrOptions.queue)) {
+      customQueue = customQueueOrOptions.queue;
+    }
+    if (
+      typeof customQueueOrOptions.origin === 'string' &&
+      customQueueOrOptions.origin.trim()
+    ) {
+      origin = customQueueOrOptions.origin.trim();
+    }
+  } else if (
+    maybeOptions &&
+    typeof maybeOptions === 'object' &&
+    typeof maybeOptions.origin === 'string' &&
+    maybeOptions.origin.trim()
+  ) {
+    origin = maybeOptions.origin.trim();
+  }
+
+  return { customQueue, origin };
+}

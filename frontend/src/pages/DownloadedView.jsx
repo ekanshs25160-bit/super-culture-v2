@@ -14,7 +14,7 @@ export default function DownloadedView() {
 
   const handlePlayAll = () => {
     if (downloadedTracks.length === 0) return;
-    playTrack(downloadedTracks[0], downloadedTracks);
+    playTrack(downloadedTracks[0], downloadedTracks, { origin: 'library' });
     showToast(`Playing ${downloadedTracks.length} offline tracks`);
   };
 
@@ -108,6 +108,7 @@ export default function DownloadedView() {
                   track={track}
                   index={idx}
                   queue={downloadedTracks}
+                  origin="library"
                   showIndex={true}
                   showLike={true}
                   showAdd={true}

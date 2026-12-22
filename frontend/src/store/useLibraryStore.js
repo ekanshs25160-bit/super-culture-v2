@@ -14,6 +14,9 @@ import {
   saveOfflineAudioBlob,
   deleteOfflineAudioBlob,
 } from '../utils/indexedDbAudio.js';
+import { useUiStore } from './useUiStore.js';
+import { recordLibraryFeedback } from '../recommendation/runtime.js';
+import { recommendationEngine } from '../recommendation/index.js';
 
 export const useLibraryStore = create((set, get) => ({
   likedSongs: [],
@@ -79,8 +82,9 @@ export const useLibraryStore = create((set, get) => ({
         }
       }
 
+      const nextLikedList = Array.isArray(data.likedSongs) ? data.likedSongs : [];
       set({
-        likedSongs: Array.isArray(data.likedSongs) ? data.likedSongs : [],
+        likedSongs: nextLikedList,
         likedSongIds: serverLikedIds,
         likedCount: data.likedSongs?.length ?? 0,
         playlists: mergedPlaylists,
@@ -88,6 +92,15 @@ export const useLibraryStore = create((set, get) => ({
         mode: data.user?.mode || 'public',
         loading: false,
       });
+
+      recommendationEngine
+        .syncLibrarySnapshot({
+          likedTracks: nextLikedList,
+          playlistTracks: mergedPlaylists.flatMap((p) =>
+            Array.isArray(p?.tracks) ? p.tracks : []
+          ),
+        })
+        .catch(() => {});
     } catch (err) {
       console.warn('[LibraryStore] Failed to fetch overview:', err.message);
       set({ loading: false, error: err.message });
@@ -132,6 +145,13 @@ export const useLibraryStore = create((set, get) => ({
       likedSongs: nextLikedSongs,
       likedCount: nextCount,
     });
+
+    const isNowLiked = !wasLiked;
+    recordLibraryFeedback({
+      track: { ...track, videoId },
+      action: isNowLiked ? 'like' : 'unlike',
+      origin: 'library',
+    }).catch(() => {});
 
     try {
       const res = await apiClient.library.toggleLike(videoId, {
@@ -218,6 +238,12 @@ export const useLibraryStore = create((set, get) => ({
 
     persistTracks(playlistId, nextTracks);
     set({ playlists: nextPlaylists });
+
+    recordLibraryFeedback({
+      track: normalized,
+      action: 'add_to_playlist',
+      origin: 'playlist',
+    }).catch(() => {});
 
     // Persist to backend SQLite when not a local temporary playlist
     if (!playlistId.startsWith('temp-playlist-') && apiClient.library?.addTrackToPlaylist) {
@@ -506,6 +532,9 @@ export const useLibraryStore = create((set, get) => ({
   setMood: async (index, name) => {
     const nextMood = { index, name };
     set({ mood: nextMood });
+    if (name) {
+      useUiStore.getState().setMood(name);
+    }
     try {
       await apiClient.vibe.updateMoodOrMode({ mood: name.toLowerCase() });
     } catch (err) {

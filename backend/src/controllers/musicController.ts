@@ -7,6 +7,25 @@ import { createStreamToken, verifyStreamToken } from '../services/tokenService.j
 import { TrackMeta, StreamEntry } from '../types/index.js';
 
 export const SELFTEST_VIDEO_ID = 'dQw4w9WgXcQ';
+export const MUSICBRAINZ_USER_AGENT =
+  'SuperCulture/2.0.0 (https://github.com/ekanshs25160-bit/super-culture-v2)';
+const MB_MIN_INTERVAL_MS = 1100;
+
+let mbRateLimitChain: Promise<void> = Promise.resolve();
+let mbLastRequestAt = 0;
+
+function enqueueMusicBrainzPoliteSlot(): Promise<void> {
+  const next = mbRateLimitChain.then(async () => {
+    const now = Date.now();
+    const waitMs = Math.max(0, MB_MIN_INTERVAL_MS - (now - mbLastRequestAt));
+    if (waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+    mbLastRequestAt = Date.now();
+  });
+  mbRateLimitChain = next.catch(() => {});
+  return next;
+}
 
 export class MusicController {
   /**
@@ -554,6 +573,99 @@ export class MusicController {
     } catch (error: any) {
       console.error('[MusicController] importTracklist error:', error.message || error);
       res.status(500).json({ error: 'Failed to import tracklist', details: error.message });
+    }
+  }
+
+  /**
+   * Optional polite MusicBrainz recording tag passthrough for Desktop Web.
+   * GET /api/music/tags?title=...&artist=...
+   */
+  public async getTrackTags(req: Request, res: Response): Promise<void> {
+    try {
+      const rawTitle = String(req.query.title || '').trim();
+      const rawArtist = String(req.query.artist || '').trim();
+
+      if (!rawTitle) {
+        res.status(400).json({ error: 'Query parameter "title" is required', tags: [] });
+        return;
+      }
+
+      const cleanTitle = rawTitle.replace(/"/g, '').slice(0, 200);
+      const cleanArtist = rawArtist.replace(/"/g, '').slice(0, 200);
+      const cacheKey = `mb-tags:${cacheService.normalizeQuery(`${cleanArtist}::${cleanTitle}`)}`;
+
+      const cachedPayload = cacheService.get<{ tags: string[] }>(cacheKey);
+      if (cachedPayload) {
+        res.setHeader('X-Cache', 'HIT');
+        res.json(cachedPayload);
+        return;
+      }
+
+      await enqueueMusicBrainzPoliteSlot();
+
+      const mbQuery = cleanArtist
+        ? `recording:"${cleanTitle}" AND artist:"${cleanArtist}"`
+        : `recording:"${cleanTitle}"`;
+
+      const upstreamRes = await axios.get('https://musicbrainz.org/ws/2/recording/', {
+        params: {
+          query: mbQuery,
+          fmt: 'json',
+          limit: 3,
+        },
+        headers: {
+          'User-Agent': MUSICBRAINZ_USER_AGENT,
+          Accept: 'application/json',
+        },
+        timeout: 8000,
+        validateStatus: () => true,
+      });
+
+      if (upstreamRes.status === 503 || upstreamRes.status === 429) {
+        res.status(503).json({
+          error: 'MusicBrainz rate limit or service temporarily unavailable',
+          tags: [],
+        });
+        return;
+      }
+
+      if (upstreamRes.status < 200 || upstreamRes.status >= 300) {
+        res.json({ tags: [] });
+        return;
+      }
+
+      const recordings = Array.isArray(upstreamRes.data?.recordings)
+        ? upstreamRes.data.recordings
+        : [];
+      const tagWeights = new Map<string, number>();
+
+      for (const rec of recordings) {
+        const entries = [
+          ...(Array.isArray(rec?.tags) ? rec.tags : []),
+          ...(Array.isArray(rec?.genres) ? rec.genres : []),
+        ];
+        for (const entry of entries) {
+          const name = typeof entry?.name === 'string' ? entry.name.trim().toLowerCase() : '';
+          const count = typeof entry?.count === 'number' ? entry.count : 1;
+          if (name && count >= 0) {
+            tagWeights.set(name, (tagWeights.get(name) || 0) + Math.max(1, count));
+          }
+        }
+      }
+
+      const tags = Array.from(tagWeights.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 15)
+        .map(([name]) => name);
+
+      const payload = { tags };
+      // Cache for 24 hours in memory so repeated requests do not hit MusicBrainz
+      cacheService.set(cacheKey, payload, 24 * 60 * 60 * 1000);
+      res.setHeader('X-Cache', 'MISS');
+      res.json(payload);
+    } catch (error: any) {
+      console.warn('[MusicController] getTrackTags error:', error.message || error);
+      res.json({ tags: [] });
     }
   }
 }

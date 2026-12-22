@@ -1,9 +1,18 @@
 import { create } from 'zustand';
+import {
+  createMoodState,
+  confirmMoodState,
+  dismissStaleMoodState,
+  clearMoodState,
+  getEffectiveMood as computeEffectiveMood,
+  isMoodStale as computeIsMoodStale,
+} from '../recommendation/moodState.js';
+import { syncRuntimeMoodState } from '../recommendation/runtime.js';
 
 let toastTimer = null;
 const ENGINE_STORAGE_KEY = 'super_culture_playback_engine';
 
-export const useUiStore = create((set) => ({
+export const useUiStore = create((set, get) => ({
   toastMessage: null,
   isNotificationsOpen: false,
   isSettingsOpen: false,
@@ -11,6 +20,62 @@ export const useUiStore = create((set) => ({
   addToPlaylistTrack: null,
   isMobileMenuOpen: false,
   isCsvImportOpen: false,
+
+  // Mood TTL state hydrated from recommendation runtime
+  moodState: createMoodState('unspecified'),
+  mood: 'unspecified',
+
+  hydrateMoodState: (persistedMoodState, now = Date.now()) => {
+    if (!persistedMoodState || typeof persistedMoodState !== 'object') return;
+    syncRuntimeMoodState(persistedMoodState, { persist: false });
+    set({
+      moodState: persistedMoodState,
+      mood: computeEffectiveMood(persistedMoodState, now),
+    });
+  },
+
+  setMood: (rawMood, now = Date.now()) => {
+    const nextMoodState = createMoodState(rawMood, now);
+    syncRuntimeMoodState(nextMoodState, { persist: true });
+    set({
+      moodState: nextMoodState,
+      mood: computeEffectiveMood(nextMoodState, now),
+    });
+    return nextMoodState;
+  },
+
+  confirmMood: (now = Date.now()) => {
+    const nextMoodState = confirmMoodState(get().moodState, now);
+    syncRuntimeMoodState(nextMoodState, { persist: true });
+    set({
+      moodState: nextMoodState,
+      mood: computeEffectiveMood(nextMoodState, now),
+    });
+    return nextMoodState;
+  },
+
+  dismissStaleMood: (now = Date.now()) => {
+    const nextMoodState = dismissStaleMoodState(get().moodState, now);
+    syncRuntimeMoodState(nextMoodState, { persist: true });
+    set({
+      moodState: nextMoodState,
+      mood: computeEffectiveMood(nextMoodState, now),
+    });
+    return nextMoodState;
+  },
+
+  clearMood: (now = Date.now()) => {
+    const nextMoodState = clearMoodState(now);
+    syncRuntimeMoodState(nextMoodState, { persist: true });
+    set({
+      moodState: nextMoodState,
+      mood: 'unspecified',
+    });
+    return nextMoodState;
+  },
+
+  getEffectiveMood: (now = Date.now()) => computeEffectiveMood(get().moodState, now),
+  isMoodStale: (now = Date.now()) => computeIsMoodStale(get().moodState, now),
 
   // Mobile / Background Engine Preferences: 'Auto' | 'Audio stream' | 'YouTube player'
   playbackEngine: (typeof localStorage !== 'undefined' && localStorage.getItem(ENGINE_STORAGE_KEY)) || 'Auto',

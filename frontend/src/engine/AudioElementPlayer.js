@@ -156,8 +156,29 @@ export class AudioElementPlayer {
 
     audio.addEventListener('stalled', () => {
       if (audio.src?.startsWith('data:audio')) return;
+      this.emit('onBuffering');
       this.handleStreamStall();
     });
+
+    audio.addEventListener('seeking', () => {
+      if (audio.src?.startsWith('data:audio')) return;
+      this.emit('onSeeking', audio.currentTime);
+    });
+
+    audio.addEventListener('seeked', () => {
+      if (audio.src?.startsWith('data:audio')) return;
+      this.emit('onSeeked', audio.currentTime);
+    });
+
+    const emitValidDuration = () => {
+      if (audio.src?.startsWith('data:audio')) return;
+      if (typeof audio.duration === 'number' && Number.isFinite(audio.duration) && audio.duration > 0) {
+        this.emit('onDurationChange', audio.duration);
+      }
+    };
+
+    audio.addEventListener('loadedmetadata', emitValidDuration);
+    audio.addEventListener('durationchange', emitValidDuration);
   }
 
   on(event, callback) {

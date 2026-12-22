@@ -2,6 +2,7 @@ import { useEffect, useRef, memo, useContext } from 'react';
 import { AudioContext } from '../context/AudioContext';
 import { useUiStore } from '../store/useUiStore';
 import { createPlaybackEventHandler } from '../engine/playbackEventHandler';
+import { getTelemetry } from '../recommendation/runtime';
 import {
   hasValidVideoId,
   buildYtPlayerOptions,
@@ -89,6 +90,7 @@ const YouTubePlayer = memo(function YouTubePlayer() {
       onTrackEnded: () => handleTrackEnded?.(),
       setIsPlaying,
       showToast,
+      telemetry: getTelemetry(),
     });
   }, [isRepeat, repeatMode, handleTrackEnded, skipNext, skipTrack, setIsPlaying, showToast]);
 

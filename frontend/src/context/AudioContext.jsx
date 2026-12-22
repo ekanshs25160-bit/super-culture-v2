@@ -1,8 +1,20 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useEffect, useState, useRef, useCallback } from 'react';
 import playbackPersistence from '../services/playbackPersistence';
+import { apiClient } from '../services/api';
 import { useUiStore } from '../store/useUiStore';
-import { prepareTrackSelection } from '../engine/trackTransitionSync';
+import { useLibraryStore } from '../store/useLibraryStore';
+import { prepareTrackSelection, parsePlayTrackArgs } from '../engine/trackTransitionSync';
+import {
+  initRecommendationRuntime,
+  getRecStorage,
+  getTelemetry,
+} from '../recommendation/runtime';
+import { recommendationEngine } from '../recommendation/index';
+import {
+  createAutoplayCoordinator,
+  toPlayableTrack,
+} from '../recommendation/uiHelpers';
 
 export const AudioContext = createContext({
   currentTrack: null,
@@ -16,6 +28,7 @@ export const AudioContext = createContext({
   isShuffle: false,
   isRepeat: false,
   repeatMode: 'off',
+  autoplayRecsEnabled: true,
   isEmptyPlayer: false,
   toastMessage: null,
   isLiked: true,
@@ -25,6 +38,8 @@ export const AudioContext = createContext({
   unlock: () => {},
   playSelectedTrack: () => {},
   playTrack: () => {},
+  addToQueue: () => {},
+  setAutoplayRecsEnabled: () => {},
   skipTrack: () => {},
   togglePlay: () => {},
   skipNext: () => {},
@@ -69,9 +84,11 @@ export const AudioProvider = ({ children }) => {
   const initialRepeatMode = initialState.repeatMode || (initialState.isRepeat ? 'all' : 'off');
   const [repeatMode, setRepeatMode] = useState(initialRepeatMode);
   const [isRepeat, setIsRepeat] = useState(initialRepeatMode !== 'off');
+  const [autoplayRecsEnabled, setAutoplayRecsEnabledState] = useState(true);
   const [isEmptyPlayer, setIsEmptyPlayer] = useState(!defaultTrack);
   const [originalQueue, setOriginalQueue] = useState(defaultQueue);
   const originalQueueRef = useRef(defaultQueue);
+  const uiMoodState = useUiStore((s) => s.moodState);
 
   // App-level interactive state
   const [isLiked, setIsLiked] = useState(true);
@@ -85,6 +102,21 @@ export const AudioProvider = ({ children }) => {
   const playerRef = useRef(null);
   // Next track chosen ahead of time (needed so shuffle skips land on the pre-resolved URL)
   const plannedNextRef = useRef({ fromVideoId: null, track: null });
+  const [autoplayCoordinator] = useState(() =>
+    createAutoplayCoordinator({
+      engine: recommendationEngine,
+      getEffectiveMoodFn: () => useUiStore.getState().getEffectiveMood(),
+    })
+  );
+  const autoplayCoordinatorRef = useRef(autoplayCoordinator);
+  useEffect(() => {
+    autoplayCoordinator.setPreloadStreamFn((videoId) => {
+      const player = playerRef.current;
+      if (videoId && player && typeof player.preloadNextStreamUrl === 'function') {
+        player.preloadNextStreamUrl(videoId);
+      }
+    });
+  }, [autoplayCoordinator]);
   const progressIntervalRef = useRef(null);
   const toastTimeoutRef = useRef(null);
 
@@ -97,6 +129,7 @@ export const AudioProvider = ({ children }) => {
     isShuffle,
     isRepeat,
     repeatMode,
+    autoplayRecsEnabled,
     isPlaying,
     volume,
     currentTime,
@@ -112,12 +145,13 @@ export const AudioProvider = ({ children }) => {
       isShuffle,
       isRepeat,
       repeatMode,
+      autoplayRecsEnabled,
       isPlaying,
       volume,
       currentTime,
       isEmptyPlayer,
     };
-  }, [currentTrack, currentTrackIndex, queue, originalQueue, isShuffle, isRepeat, repeatMode, isPlaying, volume, currentTime, isEmptyPlayer]);
+  }, [currentTrack, currentTrackIndex, queue, originalQueue, isShuffle, isRepeat, repeatMode, autoplayRecsEnabled, isPlaying, volume, currentTime, isEmptyPlayer]);
 
   // Sync to body paused-eq class
   useEffect(() => {
@@ -165,24 +199,78 @@ export const AudioProvider = ({ children }) => {
 
     const handlePageHide = () => {
       saveCurrentPlaybackState();
+      getTelemetry().onPageHide();
     };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
+      const isHidden = document.visibilityState === 'hidden';
+      getTelemetry().onVisibilityChange(isHidden);
+      if (isHidden) {
         saveCurrentPlaybackState();
       }
     };
 
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       clearInterval(interval);
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       saveCurrentPlaybackState();
     };
   }, []);
+
+  // Initialize recommendation storage, Android mirror reconciliation, mood hydration, worker hydration & idle compaction
+  useEffect(() => {
+    initRecommendationRuntime()
+      .then(async (persistedMoodState) => {
+        if (persistedMoodState) {
+          useUiStore.getState().hydrateMoodState(persistedMoodState);
+        }
+        const savedAutoplay = await getRecStorage()
+          .getMeta('autoplayRecsEnabled', true)
+          .catch(() => true);
+        const boolAutoplay =
+          typeof savedAutoplay === 'boolean' ? savedAutoplay : true;
+        setAutoplayRecsEnabledState(boolAutoplay);
+        stateRef.current.autoplayRecsEnabled = boolAutoplay;
+
+        const libState = useLibraryStore.getState();
+        const playlistTracks = Array.isArray(libState.playlists)
+          ? libState.playlists.flatMap((p) => (Array.isArray(p?.tracks) ? p.tracks : []))
+          : [];
+        return recommendationEngine.initEngine({
+          likedTracks: Array.isArray(libState.likedSongs) ? libState.likedSongs : [],
+          playlistTracks,
+        });
+      })
+      .catch((err) => {
+        console.warn('[AudioContext] Recommendation runtime init warning:', err);
+      });
+  }, []);
+
+  const setAutoplayRecsEnabled = useCallback((enabled) => {
+    const next = Boolean(enabled);
+    setAutoplayRecsEnabledState(next);
+    stateRef.current = {
+      ...stateRef.current,
+      autoplayRecsEnabled: next,
+    };
+    if (!next) {
+      autoplayCoordinatorRef.current?.clearPending();
+    }
+    getRecStorage()
+      .setMeta('autoplayRecsEnabled', next)
+      .catch(() => {});
+  }, []);
+
+  // Invalidate any pre-fetched autoplay track whenever active mood changes
+  useEffect(() => {
+    autoplayCoordinatorRef.current?.clearPending();
+  }, [uiMoodState?.mood, uiMoodState?.expiresAt]);
 
   // Toast Trigger
   const showToast = useCallback((msg) => {
@@ -215,9 +303,11 @@ export const AudioProvider = ({ children }) => {
     }
   }, []);
 
-  // Play a track and dynamically replace or update queue
-  const playSelectedTrack = useCallback(async (track, customQueue = null) => {
+  // Play a track and dynamically replace or update queue (supports optional { origin } without breaking legacy callers)
+  const playSelectedTrack = useCallback(async (track, customQueueOrOptions = null, maybeOptions = null) => {
     if (!track) return;
+
+    const { customQueue, origin } = parsePlayTrackArgs(customQueueOrOptions, maybeOptions);
 
     const previousTrackVideoId = stateRef.current.currentTrack?.videoId || null;
     const { shouldLoadOnPlayerRef, isSameTrack } = prepareTrackSelection({
@@ -272,6 +362,9 @@ export const AudioProvider = ({ children }) => {
     let effectiveIndex;
 
     if (customQueue && Array.isArray(customQueue) && customQueue.length > 0) {
+      if (origin !== 'autoplay') {
+        autoplayCoordinatorRef.current?.clearPending();
+      }
       setOriginalQueue(customQueue);
       originalQueueRef.current = customQueue;
 
@@ -322,9 +415,11 @@ export const AudioProvider = ({ children }) => {
     stateRef.current = {
       ...stateRef.current,
       currentTrack: activeTrack,
+      currentTrackIndex: effectiveIndex,
       queue: effectiveQueue,
       isPlaying: true,
     };
+    autoplayCoordinatorRef.current?.recordSessionTrackStart(activeTrack);
 
     // Immediately kick off next-track stream preload in the background
     if (Array.isArray(effectiveQueue) && effectiveQueue.length > 1) {
@@ -357,6 +452,12 @@ export const AudioProvider = ({ children }) => {
     }
     if (activeTrack.seconds) {
       setDuration(activeTrack.seconds);
+    }
+
+    const telemetry = getTelemetry();
+    const activeTelemetrySession = telemetry.getActiveSessionSnapshot();
+    if (!isSameTrack || !activeTelemetrySession || activeTelemetrySession.flushed) {
+      telemetry.startSession(activeTrack, { origin });
     }
 
     if (isSameTrack) {
@@ -396,6 +497,39 @@ export const AudioProvider = ({ children }) => {
 
   const playTrack = playSelectedTrack;
 
+  const addToQueue = useCallback((track) => {
+    const playable = toPlayableTrack(track, { recOrigin: 'queue' });
+    if (!playable) return;
+
+    const curQueue = stateRef.current.queue || [];
+    const curTrack = stateRef.current.currentTrack;
+
+    if (!curTrack || curQueue.length === 0) {
+      playSelectedTrack(playable, [playable], { origin: 'queue' });
+      return;
+    }
+
+    const exists = curQueue.some(
+      (t) => (playable.videoId && t.videoId === playable.videoId) || t.id === playable.id
+    );
+    if (exists) {
+      showToast(`Already in queue: ${playable.title}`);
+      return;
+    }
+
+    autoplayCoordinatorRef.current?.clearPending();
+    const updatedQueue = [...curQueue, playable];
+    const updatedOriginal = [...(originalQueueRef.current || []), playable];
+    setQueue(updatedQueue);
+    setOriginalQueue(updatedOriginal);
+    originalQueueRef.current = updatedOriginal;
+    stateRef.current = {
+      ...stateRef.current,
+      queue: updatedQueue,
+    };
+    showToast(`Added to queue: ${playable.title}`);
+  }, [playSelectedTrack, showToast]);
+
   // Toggle master Play / Pause
   const togglePlay = useCallback(() => {
     // Synchronously unlock audio inside user gesture
@@ -409,7 +543,7 @@ export const AudioProvider = ({ children }) => {
 
     if (!currentTrack) {
       if (queue.length > 0) {
-        playSelectedTrack(queue[0], queue);
+        playSelectedTrack(queue[0], queue, { origin: 'queue' });
       } else {
         showToast('No track selected • Pick a song to play');
       }
@@ -438,10 +572,11 @@ export const AudioProvider = ({ children }) => {
   }, [isEmptyPlayer, currentTrack, queue, isPlaying, playSelectedTrack, showToast]);
 
   // Pre-resolve the next track's stream URL while the current one plays, so the ended -> play() hand-off
-  // (and lock-screen "Next") needs no network await.
+  // (and lock-screen "Next" or Autoplay on the final queue track) needs no network await.
   useEffect(() => {
-    if (!currentTrack?.videoId || !Array.isArray(queue) || queue.length < 2) {
+    if (!currentTrack?.videoId || !Array.isArray(queue) || queue.length === 0) {
       plannedNextRef.current = { fromVideoId: null, track: null };
+      autoplayCoordinatorRef.current?.clearPending();
       return;
     }
     const currentIndex = queue.findIndex(
@@ -458,13 +593,62 @@ export const AudioProvider = ({ children }) => {
       nextTrack = queue[0];
     }
 
-    plannedNextRef.current = { fromVideoId: currentTrack.videoId, track: nextTrack };
-
-    const player = playerRef.current;
-    if (nextTrack?.videoId && player && typeof player.preloadNextStreamUrl === 'function') {
-      player.preloadNextStreamUrl(nextTrack.videoId);
+    if (nextTrack?.videoId) {
+      autoplayCoordinatorRef.current?.clearPending();
+      plannedNextRef.current = { fromVideoId: currentTrack.videoId, track: nextTrack };
+      const player = playerRef.current;
+      if (player && typeof player.preloadNextStreamUrl === 'function') {
+        player.preloadNextStreamUrl(nextTrack.videoId);
+      }
+      return;
     }
-  }, [currentTrack, currentTrackIndex, queue, isShuffle, repeatMode, isPlaying, isPlayerReady, playerEpoch]);
+
+    plannedNextRef.current = { fromVideoId: currentTrack.videoId, track: null };
+
+    // Last track in queue with repeatMode === 'off': pre-fetch & stream-preload Autoplay candidate
+    if (
+      currentIndex === queue.length - 1 &&
+      repeatMode === 'off' &&
+      autoplayRecsEnabled
+    ) {
+      const likedTracks = useLibraryStore.getState().likedSongs || [];
+      autoplayCoordinatorRef.current
+        ?.maybePrefetchForQueue({
+          currentTrack,
+          queue,
+          repeatMode,
+          autoplayRecsEnabled,
+          likedTracks,
+        })
+        .then((candidate) => {
+          if (
+            candidate?.videoId &&
+            stateRef.current.currentTrack?.videoId === currentTrack.videoId &&
+            stateRef.current.repeatMode === 'off' &&
+            stateRef.current.autoplayRecsEnabled
+          ) {
+            plannedNextRef.current = {
+              fromVideoId: currentTrack.videoId,
+              track: candidate,
+            };
+          }
+        })
+        .catch(() => {});
+    } else {
+      autoplayCoordinatorRef.current?.clearPending();
+    }
+  }, [
+    currentTrack,
+    currentTrackIndex,
+    queue,
+    isShuffle,
+    repeatMode,
+    autoplayRecsEnabled,
+    uiMoodState?.mood,
+    isPlaying,
+    isPlayerReady,
+    playerEpoch,
+  ]);
 
   // Handle track reaching its end naturally
   const handleTrackEnded = useCallback(() => {
@@ -473,6 +657,7 @@ export const AudioProvider = ({ children }) => {
 
     // 1. Repeat ONE: loop current track immediately
     if (curRepeat === 'one') {
+      getTelemetry().onLoop();
       if (playerRef.current) {
         if (typeof playerRef.current.seekTo === 'function') {
           playerRef.current.seekTo(0);
@@ -484,6 +669,9 @@ export const AudioProvider = ({ children }) => {
       return;
     }
 
+    // Flush finished track with endedNaturally: true before loading next track or halting
+    getTelemetry().flush({ endedNaturally: true });
+
     const currentIndex = currentQueue.findIndex(
       (t) => t.id === activeTrack?.id || (activeTrack?.videoId && t.videoId === activeTrack.videoId)
     );
@@ -492,13 +680,51 @@ export const AudioProvider = ({ children }) => {
     // 2. Queue advance
     if (baseIndex < currentQueue.length - 1) {
       const nextTrack = currentQueue[baseIndex + 1];
-      playSelectedTrack(nextTrack, currentQueue);
+      const nextOrigin = nextTrack?._recOrigin || 'queue';
+      playSelectedTrack(nextTrack, currentQueue, { origin: nextOrigin });
     } else if (curRepeat === 'all') {
       // 3. Repeat ALL: wrap to start
       const nextTrack = currentQueue[0];
-      playSelectedTrack(nextTrack, currentQueue);
+      const nextOrigin = nextTrack?._recOrigin || 'queue';
+      playSelectedTrack(nextTrack, currentQueue, { origin: nextOrigin });
+    } else if (stateRef.current.autoplayRecsEnabled) {
+      // 4. Repeat OFF + Autoplay ON: synchronously advance to preloaded recommendation (Android lock-screen safe)
+      const outcome = autoplayCoordinatorRef.current.consumeOnQueueEnd({
+        repeatMode: curRepeat,
+        autoplayRecsEnabled: stateRef.current.autoplayRecsEnabled,
+        likedTracks: useLibraryStore.getState().likedSongs || [],
+      });
+
+      if (outcome.action === 'play_sync' && outcome.track) {
+        const nextQueue = [...currentQueue, outcome.track];
+        playSelectedTrack(outcome.track, nextQueue, { origin: 'autoplay' });
+      } else if (outcome.action === 'play_async' && outcome.promise) {
+        outcome.promise
+          .then((resolvedTrack) => {
+            if (
+              resolvedTrack &&
+              stateRef.current.autoplayRecsEnabled &&
+              stateRef.current.repeatMode === 'off'
+            ) {
+              const latestQueue = [
+                ...(stateRef.current.queue || []),
+                resolvedTrack,
+              ];
+              playSelectedTrack(resolvedTrack, latestQueue, {
+                origin: 'autoplay',
+              });
+            } else {
+              setIsPlaying(false);
+            }
+          })
+          .catch(() => {
+            setIsPlaying(false);
+          });
+      } else {
+        setIsPlaying(false);
+      }
     } else {
-      // 4. Repeat OFF: reached end of playlist, halt
+      // 5. Repeat OFF + Autoplay OFF: reached end of playlist, halt
       setIsPlaying(false);
     }
   }, [playSelectedTrack]);
@@ -526,7 +752,8 @@ export const AudioProvider = ({ children }) => {
 
     const nextTrack = currentQueue[nextIndex];
     if (nextTrack) {
-      playSelectedTrack(nextTrack, currentQueue);
+      const nextOrigin = nextTrack?._recOrigin || 'queue';
+      playSelectedTrack(nextTrack, currentQueue, { origin: nextOrigin });
       showToast(`Now Playing: ${nextTrack.title}`);
     }
   }, [isEmptyPlayer, playSelectedTrack, showToast]);
@@ -647,6 +874,9 @@ export const AudioProvider = ({ children }) => {
         next = 'off';
         showToast('Repeat Mode Off');
       }
+      if (next !== 'off') {
+        autoplayCoordinatorRef.current?.clearPending();
+      }
       setIsRepeat(next !== 'off');
       stateRef.current = {
         ...stateRef.current,
@@ -711,9 +941,17 @@ export const AudioProvider = ({ children }) => {
     }
   }, [showToast]);
 
-  const setMood = useCallback((index, name) => {
-    setActiveMood({ index, name });
-    showToast(`Mood Updated: I feel ${name} today`);
+  const setMood = useCallback((indexOrMood, maybeName) => {
+    const label =
+      typeof maybeName === 'string'
+        ? maybeName
+        : typeof indexOrMood === 'string'
+        ? indexOrMood
+        : indexOrMood?.name || 'Energetic';
+    const index = typeof indexOrMood === 'number' ? indexOrMood : 0;
+    setActiveMood({ index, name: label });
+    useUiStore.getState().setMood(label);
+    showToast(`Mood Updated: I feel ${label} today`);
   }, [showToast]);
 
   // Polling playback time & duration while playing
@@ -731,6 +969,7 @@ export const AudioProvider = ({ children }) => {
             }
             if (typeof dur === 'number' && !isNaN(dur) && dur > 0) {
               setDuration(dur);
+              getTelemetry().setDurationMs(Math.round(dur * 1000));
             }
           } catch {
             // Polling might occasionally throw if player is buffering or reloading
@@ -760,6 +999,7 @@ export const AudioProvider = ({ children }) => {
         isShuffle,
         isRepeat,
         repeatMode,
+        autoplayRecsEnabled,
         originalQueue,
         isEmptyPlayer,
         toastMessage,
@@ -770,6 +1010,8 @@ export const AudioProvider = ({ children }) => {
         unlock,
         playSelectedTrack,
         playTrack,
+        addToQueue,
+        setAutoplayRecsEnabled,
         skipTrack,
         handleTrackEnded,
         togglePlay,

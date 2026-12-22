@@ -112,9 +112,9 @@ export default function LibraryView() {
 
   const handlePlayCard = (pl) => {
     if (pl.tracks && pl.tracks.length > 0) {
-      playTrack(pl.tracks[0], pl.tracks);
+      playTrack(pl.tracks[0], pl.tracks, { origin: 'library' });
     } else if (pl.track) {
-      playTrack(pl.track);
+      playTrack(pl.track, { origin: 'library' });
     } else {
       showToast('No tracks in this playlist yet');
       navigate(`/library/${pl.id}`);

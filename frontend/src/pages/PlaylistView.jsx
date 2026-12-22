@@ -98,7 +98,7 @@ export default function PlaylistView() {
 
   const handlePlayAll = () => {
     if (sortedTracks.length > 0) {
-      playTrack(sortedTracks[0], sortedTracks);
+      playTrack(sortedTracks[0], sortedTracks, { origin: 'playlist' });
       showToast(`Playing ${title}`);
     } else {
       showToast('No tracks in this playlist yet');
@@ -109,7 +109,7 @@ export default function PlaylistView() {
     if (sortedTracks.length > 0) {
       toggleShuffle();
       const randomIndex = Math.floor(Math.random() * sortedTracks.length);
-      playTrack(sortedTracks[randomIndex], sortedTracks);
+      playTrack(sortedTracks[randomIndex], sortedTracks, { origin: 'playlist' });
       showToast(`Shuffling ${title}`);
     } else {
       showToast('No tracks in this playlist yet');
@@ -274,6 +274,7 @@ export default function PlaylistView() {
               track={t}
               index={idx}
               queue={sortedTracks}
+              origin="playlist"
               showRemove={Boolean(customPlaylist)}
               onRemove={handleRemoveTrack}
             />

@@ -13,6 +13,7 @@ router.route('/stream/:videoId')
   .get(streamRateLimiter, (req, res) => musicController.stream(req, res))
   .head(streamRateLimiter, (req, res) => musicController.stream(req, res));
 router.get('/up-next/:videoId', (req, res) => musicController.getUpNext(req, res));
+router.get('/tags', (req, res) => musicController.getTrackTags(req, res));
 router.get('/home-shelves', (req, res) => musicController.getHomeShelves(req, res));
 router.post('/import', (req, res) => musicController.importTracklist(req, res));
 

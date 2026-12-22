@@ -107,7 +107,7 @@ export default function PlayerBar() {
     }
     if (isEmptyPlayer || !currentTrack) {
       if (queue && queue.length > 0) {
-        playTrack(queue[0]);
+        playTrack(queue[0], { origin: 'queue' });
         return;
       }
     }
@@ -126,7 +126,7 @@ export default function PlayerBar() {
     if (queue.length > 1) {
       handleSkipNext();
     } else if (serverUpNext) {
-      playTrack(serverUpNext);
+      playTrack(serverUpNext, { origin: 'autoplay' });
     } else {
       handleSkipNext();
     }
@@ -391,7 +391,7 @@ export default function PlayerBar() {
         onToggleRepeat={toggleRepeat}
         onToggleLike={handleLikeClick}
         onSelectTrack={(track) => {
-          playTrack(track);
+          playTrack(track, { origin: 'queue' });
         }}
         onAddToPlaylist={() => {
           if (currentTrack) openAddToPlaylist(currentTrack);

@@ -2,6 +2,7 @@ import React, { useState, useContext } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Volume2, Shield, Smile, Trash2, Check, Copy, Radio, Download, Smartphone, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../components/shared';
+import RecommendationsPrivacySection from '../components/recommendation/RecommendationsPrivacySection';
 import { AudioContext } from '../context/AudioContext';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useUiStore } from '../store/useUiStore';
@@ -323,6 +324,9 @@ export default function SettingsView() {
             })}
           </div>
         </section>
+
+        {/* 3b. Recommendations & Privacy */}
+        <RecommendationsPrivacySection />
 
         {/* 4. Vault Storage & Clear History */}
         <section className="sc-card p-4 rounded-2xl">

@@ -248,7 +248,8 @@ export default function SearchView() {
                           track={track}
                           index={globalIndex}
                           queue={tracks}
-                          onPlay={() => playTrack(track, tracks)}
+                          origin="search"
+                          onPlay={() => playTrack(track, tracks, { origin: 'search' })}
                         />
                       );
                     })}

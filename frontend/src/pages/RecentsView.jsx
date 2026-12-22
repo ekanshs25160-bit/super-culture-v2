@@ -58,7 +58,13 @@ export default function RecentsView() {
       <div className="space-y-2">
         {displayedHistory.length > 0 ? (
           displayedHistory.map((t, idx) => (
-            <TrackRow key={(t.videoId || t.id) + idx} track={t} index={idx} queue={displayedHistory} />
+            <TrackRow
+              key={(t.videoId || t.id) + idx}
+              track={t}
+              index={idx}
+              queue={displayedHistory}
+              origin="library"
+            />
           ))
         ) : (
           <EmptyState
