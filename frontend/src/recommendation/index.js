@@ -7,13 +7,20 @@
  */
 
 import {
+  buildSongKey,
   getTimeBucket,
   normalizeArtist,
   normalizeMood,
 } from './normalize.js';
 import { getEffectiveMood } from './moodState.js';
 import { getVariantForDate } from './evaluate.js';
-import { gatherCandidates } from './candidates.js';
+import {
+  gatherCandidates,
+  createYtBudgetManager,
+  MAX_UPNEXT_JOBS_PER_REFRESH,
+  SEED_CACHE_FRESH_TTL_MS,
+  SEED_CACHE_STALE_TTL_MS,
+} from './candidates.js';
 import {
   createMusicBrainzTagAdapter,
   enrichCandidatesWithTags,
@@ -138,11 +145,14 @@ export function createRecommendationEngine({
 
   async function buildInitPayloadFromStorage(overrides = {}) {
     const activeStorage = getActiveStorage();
-    const [events, rollups, explicitState, seedArtists] = await Promise.all([
+    const [events, rollups, explicitState, seedArtists, trackFeatures] = await Promise.all([
       activeStorage.getEvents(),
       activeStorage.getRollups(),
       activeStorage.getMeta('explicitState'),
       activeStorage.getMeta('seedArtists', []),
+      typeof activeStorage.getAllTrackFeatures === 'function'
+        ? activeStorage.getAllTrackFeatures()
+        : Promise.resolve([]),
     ]);
 
     return {
@@ -150,6 +160,7 @@ export function createRecommendationEngine({
       rollups,
       likedTracks: overrides.likedTracks ?? latestLibrarySnapshot.likedTracks,
       playlistTracks: overrides.playlistTracks ?? latestLibrarySnapshot.playlistTracks,
+      trackFeatures,
       explicitState,
       seedArtists,
       now: overrides.now ?? nowFn(),
@@ -446,6 +457,87 @@ export function createRecommendationEngine({
     return normalized;
   }
 
+  async function ingestCsvMetadata(parsedTracks, { playlistName = '' } = {}) {
+    if (!Array.isArray(parsedTracks) || parsedTracks.length === 0) {
+      return { upserted: 0, featureLibraryCount: 0 };
+    }
+
+    const records = [];
+    const cleanPlaylistName = typeof playlistName === 'string' ? playlistName.trim() : '';
+
+    for (const row of parsedTracks) {
+      if (!row || typeof row !== 'object') continue;
+      const keyInfo = buildSongKey(row);
+      if (!keyInfo.songKey) continue;
+
+      const hasUsefulMeta =
+        Boolean(row.isrc) ||
+        Boolean(row.releaseDate) ||
+        (Array.isArray(row.genres) && row.genres.length > 0) ||
+        [
+          row.danceability,
+          row.energy,
+          row.valence,
+          row.acousticness,
+          row.instrumentalness,
+          row.speechiness,
+          row.liveness,
+          row.loudness,
+          row.tempo,
+          row.mode,
+          row.key,
+          row.popularity,
+        ].some((v) => v !== null && v !== undefined && v !== '');
+
+      if (!hasUsefulMeta) continue;
+
+      records.push({
+        songKey: keyInfo.songKey,
+        isrc: typeof row.isrc === 'string' ? row.isrc.trim() : '',
+        title: typeof row.title === 'string' ? row.title.trim() : '',
+        artist: typeof row.artist === 'string' ? row.artist.trim() : '',
+        canonicalArtist: keyInfo.canonicalArtist || '',
+        releaseDate: typeof row.releaseDate === 'string' ? row.releaseDate.trim() : '',
+        popularity: row.popularity ?? null,
+        genres: Array.isArray(row.genres) ? row.genres : [],
+        playlistNames: cleanPlaylistName ? [cleanPlaylistName] : [],
+        danceability: row.danceability ?? null,
+        energy: row.energy ?? null,
+        valence: row.valence ?? null,
+        acousticness: row.acousticness ?? null,
+        instrumentalness: row.instrumentalness ?? null,
+        speechiness: row.speechiness ?? null,
+        liveness: row.liveness ?? null,
+        loudness: row.loudness ?? null,
+        tempo: row.tempo ?? null,
+        mode: row.mode ?? null,
+        key: row.key ?? null,
+      });
+    }
+
+    if (records.length === 0) {
+      return { upserted: 0, featureLibraryCount: 0 };
+    }
+
+    const activeStorage = getActiveStorage();
+    let upserted = 0;
+    if (typeof activeStorage.upsertTrackFeaturesBatch === 'function') {
+      upserted = await activeStorage.upsertTrackFeaturesBatch(records);
+    }
+
+    let featureLibraryCount = upserted;
+    if (isHydrated) {
+      const rpcRes = await sendRpc(WORKER_MESSAGE_TYPES.UPSERT_TRACK_FEATURES, {
+        trackFeatures: records,
+      });
+      if (typeof rpcRes?.featureLibraryCount === 'number') {
+        featureLibraryCount = rpcRes.featureLibraryCount;
+      }
+    }
+
+    return { upserted, featureLibraryCount };
+  }
+
   function resolveMoodAndVariant({ activeMood, variant, now }) {
     const effectiveNow =
       typeof now === 'number' && Number.isFinite(now) ? now : nowFn();
@@ -653,6 +745,452 @@ export function createRecommendationEngine({
     return flightPromise;
   }
 
+  async function getClusterMixes({
+    activeMood,
+    activeTimeBucket,
+    feedEpoch = 0,
+    tracksPerMix = 40,
+    maxClusters = 4,
+    seedsPerCluster = 4,
+    maxPerArtist = 4,
+    forceRefresh = false,
+    isOffline = false,
+  } = {}) {
+    await ensureInitialized();
+
+    const now = nowFn();
+    const resolvedMood =
+      activeMood !== undefined && activeMood !== null
+        ? normalizeMood(activeMood)
+        : getEffectiveMood(getRuntimeMoodState(), now);
+    const resolvedTimeBucket = activeTimeBucket || getTimeBucket(now);
+    const safeEpoch = Number.isFinite(Number(feedEpoch)) ? Number(feedEpoch) : 0;
+
+    const activeStorage = getActiveStorage();
+    const [abDayToggleEnabled, userEvents] = await Promise.all([
+      activeStorage.getMeta('abDayToggleEnabled', true),
+      activeStorage.getEvents(),
+    ]);
+
+    const variant = getVariantForDate(
+      now,
+      typeof abDayToggleEnabled === 'boolean' ? abDayToggleEnabled : true
+    );
+
+    const seedRes = await sendRpc(WORKER_MESSAGE_TYPES.GET_CLUSTER_SEED_GROUPS, {
+      activeMood: resolvedMood,
+      variant,
+      activeTimeBucket: resolvedTimeBucket,
+      maxClusters,
+      seedsPerCluster,
+      now,
+    });
+
+    const clusterGroups = Array.isArray(seedRes?.clusterGroups)
+      ? seedRes.clusterGroups
+      : [];
+    const profileSummary = seedRes?.profileSummary || null;
+    const indexedTracksCount = Number(profileSummary?.featureLibraryCount) || 0;
+
+    if (clusterGroups.length === 0) {
+      const budgetManager = createYtBudgetManager({
+        storage: activeStorage,
+        nowFn,
+        sleepFn,
+        randomFn,
+      });
+      await budgetManager.ensureHydrated();
+      const snap = budgetManager.getStatusSnapshot();
+      return {
+        clusterMixes: [],
+        clusterGroups: [],
+        diagnostics: {
+          freshCacheHits: 0,
+          staleCacheHits: 0,
+          usedStaleCache: false,
+          networkCalls: 0,
+          budgetRemaining: snap.budgetRemaining,
+          inCooldown: snap.inCooldown,
+          cooldownUntil: snap.cooldownUntil,
+          filteredOutCount: 0,
+          indexedTracksCount,
+          clusterGroupsCount: 0,
+          resolvedSeedsCount: 0,
+          unresolvedSeedsCount: 0,
+        },
+        budgetExhausted: snap.budgetRemaining <= 0 || snap.inCooldown,
+      };
+    }
+
+    const yt = getActiveYtAdapters();
+    const budgetManager = createYtBudgetManager({
+      storage: activeStorage,
+      nowFn,
+      sleepFn,
+      randomFn,
+    });
+    await budgetManager.ensureHydrated();
+
+    // Round-robin pick up to MAX_UPNEXT_JOBS_PER_REFRESH (8) seeds across all clusters.
+    // Playable seeds (with videoId) go straight to up_next; metadata-only seeds (`needsResolve: true`,
+    // max 2 per cluster) are resolved once via cached `searchMusic(query)` within the shared YT budget.
+    const candidateSeeds = [];
+    const seenSeedKeys = new Set();
+    const maxSeedSlots = Math.max(
+      ...clusterGroups.map((g) => (Array.isArray(g?.seeds) ? g.seeds.length : 0)),
+      0
+    );
+    const unresolvedPerCluster = new Map();
+
+    for (let slot = 0; slot < maxSeedSlots; slot++) {
+      if (candidateSeeds.length >= MAX_UPNEXT_JOBS_PER_REFRESH) break;
+      for (const group of clusterGroups) {
+        if (candidateSeeds.length >= MAX_UPNEXT_JOBS_PER_REFRESH) break;
+        const seed = Array.isArray(group?.seeds) ? group.seeds[slot] : null;
+        if (!seed) continue;
+        const dedupeKey = seed.videoId || seed.songKey || seed.query;
+        if (!dedupeKey || seenSeedKeys.has(dedupeKey)) continue;
+
+        if (!seed.videoId) {
+          if (!seed.needsResolve || !seed.query) continue;
+          const usedUnresolved = unresolvedPerCluster.get(group.clusterId) || 0;
+          if (usedUnresolved >= 2) continue;
+          unresolvedPerCluster.set(group.clusterId, usedUnresolved + 1);
+        }
+
+        seenSeedKeys.add(dedupeKey);
+        candidateSeeds.push({
+          ...seed,
+          clusterId: group.clusterId,
+        });
+      }
+    }
+
+    const extractFirstResolvedTrack = (rawRes) => {
+      const list = Array.isArray(rawRes)
+        ? rawRes
+        : Array.isArray(rawRes?.tracks)
+        ? rawRes.tracks
+        : Array.isArray(rawRes?.items)
+        ? rawRes.items
+        : Array.isArray(rawRes?.results)
+        ? rawRes.results
+        : Array.isArray(rawRes?.data)
+        ? rawRes.data
+        : Array.isArray(rawRes?.data?.tracks)
+        ? rawRes.data.tracks
+        : [];
+      for (const item of list) {
+        const vid = String(item?.videoId ?? item?.video_id ?? item?.id ?? '').trim();
+        if (vid && !vid.startsWith('csv-')) {
+          return { videoId: vid, raw: item };
+        }
+      }
+      return null;
+    };
+
+    const prioritizedSeeds = [];
+    const seenVideoIds = new Set();
+    let resolveFreshHits = 0;
+    let resolveStaleHits = 0;
+    let unresolvedSeedsCount = 0;
+
+    for (const seed of candidateSeeds) {
+      if (seed.videoId && !String(seed.videoId).startsWith('csv-')) {
+        if (!seenVideoIds.has(seed.videoId)) {
+          seenVideoIds.add(seed.videoId);
+          prioritizedSeeds.push(seed);
+        }
+        continue;
+      }
+
+      if (!seed.query) {
+        unresolvedSeedsCount += 1;
+        continue;
+      }
+
+      const resolveKey = `resolve::${seed.songKey || seed.query.toLowerCase()}`;
+      const cacheLookup =
+        typeof activeStorage.getSeedCache === 'function'
+          ? await activeStorage.getSeedCache(resolveKey, {
+              freshTtlMs: SEED_CACHE_FRESH_TTL_MS,
+              staleTtlMs: SEED_CACHE_STALE_TTL_MS,
+              now: nowFn(),
+            })
+          : { status: 'miss', entry: null };
+
+      let resolved = null;
+      if (cacheLookup.status === 'fresh' && !forceRefresh && cacheLookup.entry) {
+        resolved = extractFirstResolvedTrack(cacheLookup.entry.items);
+        if (resolved) resolveFreshHits += 1;
+      } else if (
+        !isOffline &&
+        typeof yt?.searchMusic === 'function' &&
+        (await budgetManager.canSpend())
+      ) {
+        const execRes = await budgetManager.execute(async () =>
+          yt.searchMusic(seed.query)
+        );
+        if (execRes?.ok) {
+          resolved = extractFirstResolvedTrack(execRes.data);
+          if (resolved && typeof activeStorage.setSeedCache === 'function') {
+            try {
+              await activeStorage.setSeedCache(
+                resolveKey,
+                [resolved.raw],
+                'cluster_resolve',
+                nowFn()
+              );
+            } catch {
+              // non-fatal cache write error
+            }
+          }
+        }
+      }
+
+      if (!resolved && cacheLookup.entry) {
+        resolved = extractFirstResolvedTrack(cacheLookup.entry.items);
+        if (resolved) resolveStaleHits += 1;
+      }
+
+      if (resolved?.videoId && !seenVideoIds.has(resolved.videoId)) {
+        seenVideoIds.add(resolved.videoId);
+        prioritizedSeeds.push({
+          ...seed,
+          videoId: resolved.videoId,
+          needsResolve: false,
+        });
+      } else if (!resolved?.videoId) {
+        unresolvedSeedsCount += 1;
+      }
+    }
+
+    const updatedGroups = clusterGroups.map((group) => ({
+      ...group,
+      seeds: (Array.isArray(group?.seeds) ? group.seeds : []).map((s) => {
+        const matched = prioritizedSeeds.find((ps) => ps.songKey === s.songKey);
+        return matched ? { ...s, videoId: matched.videoId, needsResolve: false } : s;
+      }),
+    }));
+
+    const gathered = await gatherCandidates({
+      profileSummary: {
+        ...(profileSummary || {}),
+        topSeeds: prioritizedSeeds,
+        topArtists: [],
+        isColdStart: false,
+      },
+      likedTracks: latestLibrarySnapshot.likedTracks,
+      seedArtists: [],
+      userEvents: Array.isArray(userEvents) ? userEvents : [],
+      activeMood: 'unspecified',
+      includeSearchJobs: false,
+      storage: activeStorage,
+      fetchUpNext: yt?.fetchUpNext,
+      searchMusic: null,
+      forceRefresh: Boolean(forceRefresh),
+      isOffline: Boolean(isOffline),
+      budgetManager,
+      nowFn,
+      sleepFn,
+      randomFn,
+    });
+
+    const mixRes = await sendRpc(WORKER_MESSAGE_TYPES.GET_CLUSTER_MIXES, {
+      clusterGroups: updatedGroups,
+      candidates: gathered.candidates,
+      activeMood: resolvedMood,
+      variant,
+      activeTimeBucket: resolvedTimeBucket,
+      tracksPerMix,
+      maxPerArtist,
+      feedEpoch: safeEpoch,
+      now,
+    });
+
+    const rawDiag = gathered.diagnostics || {};
+    const snapAfter = budgetManager.getStatusSnapshot();
+    const diagnostics = {
+      ...rawDiag,
+      freshCacheHits: (rawDiag.freshCacheHits || 0) + resolveFreshHits,
+      staleCacheHits: (rawDiag.staleCacheHits || 0) + resolveStaleHits,
+      usedStaleCache: Boolean(rawDiag.usedStaleCache || resolveStaleHits > 0),
+      networkCalls: snapAfter.networkCallsThisRun,
+      budgetRemaining: snapAfter.budgetRemaining,
+      inCooldown: snapAfter.inCooldown,
+      cooldownUntil: snapAfter.cooldownUntil,
+      indexedTracksCount,
+      clusterGroupsCount: updatedGroups.length,
+      resolvedSeedsCount: prioritizedSeeds.length,
+      unresolvedSeedsCount,
+    };
+
+    const budgetExhausted =
+      (typeof diagnostics.budgetRemaining === 'number' &&
+        diagnostics.budgetRemaining <= 0) ||
+      Boolean(diagnostics.inCooldown);
+
+    return {
+      clusterMixes: Array.isArray(mixRes?.clusterMixes) ? mixRes.clusterMixes : [],
+      clusterGroups: Array.isArray(mixRes?.clusterGroups)
+        ? mixRes.clusterGroups
+        : updatedGroups,
+      diagnostics,
+      budgetExhausted,
+    };
+  }
+
+  async function extendClusterMix({
+    mix,
+    count = 15,
+    activeMood = 'unspecified',
+    isOffline = false,
+  } = {}) {
+    await ensureInitialized();
+
+    const items = Array.isArray(mix?.items) ? mix.items : [];
+    const safeCount = Math.max(1, Math.floor(Number(count) || 15));
+    const usedSeedKeys = new Set([
+      ...(Array.isArray(mix?.seedSongKeys) ? mix.seedSongKeys : []),
+      ...(Array.isArray(mix?.expandedSeedSongKeys) ? mix.expandedSeedSongKeys : []),
+    ]);
+
+    const existingVideoIds = new Set();
+    const existingSongKeys = new Set();
+    for (const item of items) {
+      if (item?.videoId) existingVideoIds.add(String(item.videoId));
+      if (item?.songKey) existingSongKeys.add(String(item.songKey));
+    }
+
+    // Pick 2 top-scoring tracks already inside `mix.items` that have not been used as seeds yet,
+    // preferring distinct artists when possible for broader 2-hop expansion.
+    const sortedCandidates = [...items]
+      .filter((item) => {
+        if (!item || !item.videoId) return false;
+        const sk = item.songKey || `id::${item.videoId}`;
+        return !usedSeedKeys.has(sk) && !usedSeedKeys.has(String(item.videoId));
+      })
+      .sort((a, b) => (Number(b.score ?? b.finalScore) || 0) - (Number(a.score ?? a.finalScore) || 0));
+
+    const chosenSeeds = [];
+    const chosenArtists = new Set();
+    for (const cand of sortedCandidates) {
+      if (chosenSeeds.length >= 2) break;
+      const aKey = cand.canonicalArtist || cand.songKey || cand.videoId;
+      if (chosenArtists.has(aKey)) continue;
+      chosenArtists.add(aKey);
+      chosenSeeds.push({
+        videoId: String(cand.videoId),
+        songKey: cand.songKey || `id::${cand.videoId}`,
+        title: cand.title || '',
+        artist: cand.artist || '',
+        canonicalArtist: cand.canonicalArtist || '',
+        score: Number(cand.score ?? cand.finalScore) || 0.7,
+        reasonHint: 'mix_expansion',
+        clusterId: mix?.clusterId || '',
+      });
+    }
+    if (chosenSeeds.length < 2) {
+      for (const cand of sortedCandidates) {
+        if (chosenSeeds.length >= 2) break;
+        if (chosenSeeds.some((s) => s.videoId === String(cand.videoId))) continue;
+        chosenSeeds.push({
+          videoId: String(cand.videoId),
+          songKey: cand.songKey || `id::${cand.videoId}`,
+          title: cand.title || '',
+          artist: cand.artist || '',
+          canonicalArtist: cand.canonicalArtist || '',
+          score: Number(cand.score ?? cand.finalScore) || 0.7,
+          reasonHint: 'mix_expansion',
+          clusterId: mix?.clusterId || '',
+        });
+      }
+    }
+
+    if (chosenSeeds.length === 0) {
+      return {
+        tracks: [],
+        addedCount: 0,
+        expandedSeedSongKeys: [],
+        diagnostics: {
+          freshCacheHits: 0,
+          staleCacheHits: 0,
+          usedStaleCache: false,
+          networkCalls: 0,
+          budgetRemaining: 0,
+          inCooldown: false,
+          cooldownUntil: 0,
+          filteredOutCount: 0,
+        },
+        budgetExhausted: false,
+      };
+    }
+
+    const activeStorage = getActiveStorage();
+    const userEvents = await activeStorage.getEvents();
+    const yt = getActiveYtAdapters();
+
+    const gathered = await gatherCandidates({
+      profileSummary: {
+        topSeeds: chosenSeeds,
+        topArtists: [],
+        scriptWeights: {},
+        isColdStart: false,
+      },
+      likedTracks: latestLibrarySnapshot.likedTracks,
+      seedArtists: [],
+      userEvents: Array.isArray(userEvents) ? userEvents : [],
+      activeMood: 'unspecified',
+      includeSearchJobs: false,
+      storage: activeStorage,
+      fetchUpNext: yt?.fetchUpNext,
+      searchMusic: null,
+      forceRefresh: false,
+      isOffline: Boolean(isOffline),
+      nowFn,
+      sleepFn,
+      randomFn,
+    });
+
+    const diagnostics = gathered.diagnostics || {};
+    const budgetExhausted =
+      (typeof diagnostics.budgetRemaining === 'number' &&
+        diagnostics.budgetRemaining <= 0) ||
+      Boolean(diagnostics.inCooldown);
+
+    if (!Array.isArray(gathered.candidates) || gathered.candidates.length === 0) {
+      return {
+        tracks: [],
+        addedCount: 0,
+        expandedSeedSongKeys: chosenSeeds.map((s) => s.songKey),
+        diagnostics,
+        budgetExhausted,
+      };
+    }
+
+    const ranked = await rankCandidatesRpc({
+      candidates: gathered.candidates,
+      activeMood: normalizeMood(activeMood),
+      limit: safeCount,
+      maxPerArtist: 4,
+      explorationRatio: 0.15,
+      allowLiked: false,
+      excludeVideoIds: Array.from(existingVideoIds),
+      excludeSongKeys: Array.from(existingSongKeys),
+      now: nowFn(),
+    });
+
+    const newTracks = Array.isArray(ranked?.madeForYou) ? ranked.madeForYou : [];
+
+    return {
+      tracks: newTracks,
+      addedCount: newTracks.length,
+      expandedSeedSongKeys: chosenSeeds.map((s) => s.songKey),
+      diagnostics,
+      budgetExhausted,
+    };
+  }
+
   async function getAutoplayNext({
     rankedCandidates,
     excludeVideoIds = [],
@@ -788,9 +1326,12 @@ export function createRecommendationEngine({
     recordImpressions,
     syncLibrarySnapshot,
     setSeedArtists,
+    ingestCsvMetadata,
     getProfileSummary,
     rankCandidates: rankCandidatesRpc,
     getRecommendations,
+    getClusterMixes,
+    extendClusterMix,
     getAutoplayNext,
     runEvaluation,
     exportData,

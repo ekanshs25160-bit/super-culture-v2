@@ -639,8 +639,11 @@ function attachProvenanceToBatch(items, job, userEvents) {
       seedTitle: job.seedTitle || '',
       seedArtist: job.seedArtist || '',
       seedScore: job.seedScore ?? 0.5,
+      seedPlaysInMood: Number(job.seedPlaysInMood) || 0,
+      seedTotalPlays: Number(job.seedTotalPlays) || 0,
       rankInSeed: idx,
       reasonHint: job.reasonHint || '',
+      ...(job.clusterId ? { clusterId: job.clusterId } : {}),
     };
   });
 
@@ -655,6 +658,7 @@ function buildCandidateFetchPlan({
   likedTracks = [],
   seedArtists = [],
   activeMood = 'unspecified',
+  includeSearchJobs = true,
 }) {
   const jobs = [];
   const mood = normalizeMood(activeMood);
@@ -715,9 +719,16 @@ function buildCandidateFetchPlan({
         seedTitle: seed.title || '',
         seedArtist: seed.artist || '',
         seedScore: Number.isFinite(Number(seed.score)) ? Number(seed.score) : 0.8,
+        seedPlaysInMood: Number(seed.playsInMood) || 0,
+        seedTotalPlays: Number(seed.totalPlays) || 0,
         reasonHint: seed.reasonHint || '',
+        ...(seed.clusterId ? { clusterId: seed.clusterId } : {}),
       });
     }
+  }
+
+  if (!includeSearchJobs) {
+    return jobs;
   }
 
   const upNextJobCount = jobs.length;
@@ -815,6 +826,7 @@ export async function gatherCandidates({
   seedArtists = [],
   userEvents = [],
   activeMood = 'unspecified',
+  includeSearchJobs = true,
   storage = null,
   fetchUpNext = null,
   searchMusic = null,
@@ -841,6 +853,7 @@ export async function gatherCandidates({
     likedTracks,
     seedArtists,
     activeMood,
+    includeSearchJobs,
   });
 
   if (jobs.length === 0) {

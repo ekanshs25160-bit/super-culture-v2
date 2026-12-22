@@ -23,13 +23,20 @@ import {
   computeSessionMetrics,
   evaluateRecallAtK,
 } from './evaluate.js';
+import {
+  buildClusterSeedGroups,
+  buildGenreClusterMixes,
+} from './clusters.js';
 
 export const WORKER_MESSAGE_TYPES = Object.freeze({
   INIT_STATE: 'INIT_STATE',
   APPLY_EVENT: 'APPLY_EVENT',
   UPDATE_LIBRARY: 'UPDATE_LIBRARY',
+  UPSERT_TRACK_FEATURES: 'UPSERT_TRACK_FEATURES',
   GET_PROFILE_SUMMARY: 'GET_PROFILE_SUMMARY',
   RANK_CANDIDATES: 'RANK_CANDIDATES',
+  GET_CLUSTER_SEED_GROUPS: 'GET_CLUSTER_SEED_GROUPS',
+  GET_CLUSTER_MIXES: 'GET_CLUSTER_MIXES',
   PICK_AUTOPLAY_NEXT: 'PICK_AUTOPLAY_NEXT',
   RUN_EVAL: 'RUN_EVAL',
   RESET_STATE: 'RESET_STATE',
@@ -158,6 +165,14 @@ function serializeProfileSummary(profile, hydratedDateKey) {
     isColdStart: profile.isColdStart,
     topSeeds: profile.topSeeds,
     topArtists: profile.topArtists,
+    mostPlayedGlobal: Array.isArray(profile.mostPlayedGlobal)
+      ? profile.mostPlayedGlobal
+      : [],
+    mostPlayedInActiveMood: Array.isArray(profile.mostPlayedInActiveMood)
+      ? profile.mostPlayedInActiveMood
+      : [],
+    activeMoodCentroid: profile.activeMoodCentroid || null,
+    featureLibraryCount: Number(profile.featureLibraryCount) || 0,
     scriptWeights: profile.scriptWeights,
     hiddenCount: uniqueHiddenTracks + hiddenArtistsCount,
     hiddenTracksCount: uniqueHiddenTracks,
@@ -183,6 +198,7 @@ export function createRecommendationWorkerCore({
   let rollups = [];
   let likedTracks = [];
   let playlistTracks = [];
+  let trackFeaturesMap = new Map();
   let explicitState = createEmptyExplicitState(0);
   let seedArtists = [];
   let hydratedDateKey = getLocalDateKey(nowFn());
@@ -301,6 +317,37 @@ export function createRecommendationWorkerCore({
     profileCache.clear();
   }
 
+  function upsertFeaturesIntoMap(records) {
+    if (!Array.isArray(records) || records.length === 0) return 0;
+    let count = 0;
+    for (const rec of records) {
+      if (!rec || typeof rec !== 'object') continue;
+      const sk = typeof rec.songKey === 'string' ? rec.songKey.trim() : '';
+      if (!sk) continue;
+      const prev = trackFeaturesMap.get(sk);
+      const mergedGenres = uniqueStrings([
+        ...(Array.isArray(prev?.genres) ? prev.genres : []),
+        ...(Array.isArray(rec.genres) ? rec.genres : []),
+      ]);
+      const mergedPlaylists = uniqueStrings([
+        ...(Array.isArray(prev?.playlistNames) ? prev.playlistNames : []),
+        ...(Array.isArray(rec.playlistNames) ? rec.playlistNames : []),
+        ...(typeof rec.playlistName === 'string' && rec.playlistName.trim()
+          ? [rec.playlistName.trim()]
+          : []),
+      ]);
+      trackFeaturesMap.set(sk, {
+        ...(prev || {}),
+        ...rec,
+        songKey: sk,
+        genres: mergedGenres,
+        playlistNames: mergedPlaylists,
+      });
+      count += 1;
+    }
+    return count;
+  }
+
   function getOrBuildProfile({
     activeMood: rawMood = 'unspecified',
     variant: rawVariant = 'mood_blended',
@@ -329,6 +376,7 @@ export function createRecommendationWorkerCore({
       rollups,
       likedTracks,
       playlistTracks,
+      trackFeatures: Array.from(trackFeaturesMap.values()),
       explicitState,
       seedArtists,
       activeMood,
@@ -366,6 +414,10 @@ export function createRecommendationWorkerCore({
     playlistTracks = Array.isArray(payload.playlistTracks)
       ? [...payload.playlistTracks]
       : [];
+    trackFeaturesMap = new Map();
+    if (Array.isArray(payload.trackFeatures) && payload.trackFeatures.length > 0) {
+      upsertFeaturesIntoMap(payload.trackFeatures);
+    }
     explicitState = cloneExplicitState(payload.explicitState);
     seedArtists = uniqueStrings(payload.seedArtists);
 
@@ -463,6 +515,23 @@ export function createRecommendationWorkerCore({
     };
   }
 
+  function handleUpsertTrackFeatures(payload = {}) {
+    const incoming = Array.isArray(payload.trackFeatures)
+      ? payload.trackFeatures
+      : Array.isArray(payload.records)
+      ? payload.records
+      : [];
+    const upserted = upsertFeaturesIntoMap(incoming);
+    if (upserted > 0) {
+      profileCache.clear();
+    }
+    return {
+      upserted,
+      featureLibraryCount: trackFeaturesMap.size,
+      hydratedDateKey,
+    };
+  }
+
   function handleGetProfileSummary(payload = {}) {
     const profile = getOrBuildProfile({
       activeMood: payload.activeMood,
@@ -518,6 +587,85 @@ export function createRecommendationWorkerCore({
       profileSummary: serializeProfileSummary(profile, hydratedDateKey),
       madeForYou,
       becauseYouLiked,
+    });
+  }
+
+  function buildClusterExtraTracks() {
+    return [
+      ...(Array.isArray(likedTracks) ? likedTracks : []),
+      ...(Array.isArray(playlistTracks)
+        ? playlistTracks.filter((t) => t && t.isGeneratedMix !== true)
+        : []),
+      ...rawEvents
+        .filter((e) => e && e.type === 'play' && e.videoId && !String(e.videoId).startsWith('csv-'))
+        .slice(-200),
+    ];
+  }
+
+  function handleGetClusterSeedGroups(payload = {}) {
+    const currentNow = resolveNow(payload.now);
+    const profile = getOrBuildProfile({
+      activeMood: payload.activeMood,
+      variant: payload.variant,
+      activeTimeBucket: payload.activeTimeBucket,
+      now: currentNow,
+      hasExplicitNow: payload.now !== undefined,
+    });
+
+    const clusterGroups = buildClusterSeedGroups({
+      profile,
+      trackFeaturesMap,
+      artistCentroids: profile.artistCentroids,
+      extraTracks: buildClusterExtraTracks(),
+      maxClusters: payload.maxClusters ?? 4,
+      seedsPerCluster: payload.seedsPerCluster ?? 4,
+    });
+
+    return toPlainSerializable({
+      profileSummary: serializeProfileSummary(profile, hydratedDateKey),
+      clusterGroups,
+    });
+  }
+
+  function handleGetClusterMixes(payload = {}) {
+    const currentNow = resolveNow(payload.now);
+    const profile = getOrBuildProfile({
+      activeMood: payload.activeMood,
+      variant: payload.variant,
+      activeTimeBucket: payload.activeTimeBucket,
+      now: currentNow,
+      hasExplicitNow: payload.now !== undefined,
+    });
+
+    const clusterGroups =
+      Array.isArray(payload.clusterGroups) && payload.clusterGroups.length > 0
+        ? payload.clusterGroups
+        : buildClusterSeedGroups({
+            profile,
+            trackFeaturesMap,
+            artistCentroids: profile.artistCentroids,
+            extraTracks: buildClusterExtraTracks(),
+            maxClusters: payload.maxClusters ?? 4,
+            seedsPerCluster: payload.seedsPerCluster ?? 4,
+          });
+
+    const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+
+    const clusterMixes = buildGenreClusterMixes({
+      clusterGroups,
+      candidates,
+      profile,
+      activeMood: profile.activeMood,
+      tracksPerMix: payload.tracksPerMix ?? 40,
+      maxPerArtist: payload.maxPerArtist ?? 4,
+      localDate: payload.localDate,
+      feedEpoch: payload.feedEpoch ?? 0,
+      now: currentNow,
+    });
+
+    return toPlainSerializable({
+      clusterMixes,
+      clusterGroups,
     });
   }
 
@@ -596,6 +744,7 @@ export function createRecommendationWorkerCore({
       seedArtists = [];
       likedTracks = [];
       playlistTracks = [];
+      trackFeaturesMap = new Map();
     } else if (Array.isArray(payload.seedArtists)) {
       seedArtists = uniqueStrings(payload.seedArtists);
     }
@@ -638,11 +787,20 @@ export function createRecommendationWorkerCore({
         case WORKER_MESSAGE_TYPES.UPDATE_LIBRARY:
           result = handleUpdateLibrary(payload);
           break;
+        case WORKER_MESSAGE_TYPES.UPSERT_TRACK_FEATURES:
+          result = handleUpsertTrackFeatures(payload);
+          break;
         case WORKER_MESSAGE_TYPES.GET_PROFILE_SUMMARY:
           result = handleGetProfileSummary(payload);
           break;
         case WORKER_MESSAGE_TYPES.RANK_CANDIDATES:
           result = handleRankCandidates(payload);
+          break;
+        case WORKER_MESSAGE_TYPES.GET_CLUSTER_SEED_GROUPS:
+          result = handleGetClusterSeedGroups(payload);
+          break;
+        case WORKER_MESSAGE_TYPES.GET_CLUSTER_MIXES:
+          result = handleGetClusterMixes(payload);
           break;
         case WORKER_MESSAGE_TYPES.PICK_AUTOPLAY_NEXT:
           result = handlePickAutoplayNext(payload);

@@ -8,7 +8,7 @@
 import { normalizeMood } from './normalize.js';
 
 export const REC_DB_NAME = 'superculture_recs_v1';
-export const REC_DB_VERSION = 1;
+export const REC_DB_VERSION = 2;
 
 export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -56,6 +56,13 @@ export const STORE_SCHEMAS = Object.freeze({
   meta: Object.freeze({
     keyPath: 'key',
     indexes: Object.freeze([]),
+  }),
+  track_features: Object.freeze({
+    keyPath: 'songKey',
+    indexes: Object.freeze([
+      { name: 'by_isrc', keyPath: 'isrc' },
+      { name: 'by_canonicalArtist', keyPath: 'canonicalArtist' },
+    ]),
   }),
 });
 
@@ -1048,6 +1055,143 @@ export function createRecStorage({
     return all;
   }
 
+  async function upsertTrackFeaturesBatch(records) {
+    if (!Array.isArray(records) || records.length === 0) return 0;
+
+    const existingAll = await activeDriver.getAll('track_features');
+    const bySongKey = new Map();
+    for (const entry of existingAll) {
+      if (entry && entry.songKey) {
+        bySongKey.set(entry.songKey, entry);
+      }
+    }
+
+    const numericKeys = [
+      'danceability',
+      'energy',
+      'valence',
+      'acousticness',
+      'instrumentalness',
+      'speechiness',
+      'liveness',
+      'loudness',
+      'tempo',
+      'mode',
+      'key',
+      'popularity',
+    ];
+
+    const dirtyKeys = new Set();
+    const nowTs = nowFn();
+
+    for (const raw of records) {
+      if (!raw || typeof raw !== 'object') continue;
+      const songKey = typeof raw.songKey === 'string' ? raw.songKey.trim() : '';
+      if (!songKey) continue;
+
+      const prev = bySongKey.get(songKey);
+      const merged = prev
+        ? cloneValue(prev)
+        : {
+            songKey,
+            isrc: '',
+            title: '',
+            artist: '',
+            canonicalArtist: '',
+            releaseDate: '',
+            popularity: null,
+            genres: [],
+            playlistNames: [],
+            danceability: null,
+            energy: null,
+            valence: null,
+            acousticness: null,
+            instrumentalness: null,
+            speechiness: null,
+            liveness: null,
+            loudness: null,
+            tempo: null,
+            mode: null,
+            key: null,
+            updatedAt: nowTs,
+          };
+
+      if (typeof raw.isrc === 'string' && raw.isrc.trim()) {
+        merged.isrc = raw.isrc.trim();
+      }
+      if (typeof raw.title === 'string' && raw.title.trim() && !merged.title) {
+        merged.title = raw.title.trim();
+      }
+      if (typeof raw.artist === 'string' && raw.artist.trim() && !merged.artist) {
+        merged.artist = raw.artist.trim();
+      }
+      if (
+        typeof raw.canonicalArtist === 'string' &&
+        raw.canonicalArtist.trim() &&
+        !merged.canonicalArtist
+      ) {
+        merged.canonicalArtist = raw.canonicalArtist.trim().toLowerCase();
+      }
+      if (typeof raw.releaseDate === 'string' && raw.releaseDate.trim()) {
+        merged.releaseDate = raw.releaseDate.trim();
+      }
+
+      for (const field of numericKeys) {
+        const rawVal = raw[field];
+        if (rawVal !== null && rawVal !== undefined && rawVal !== '') {
+          const num = Number(rawVal);
+          if (Number.isFinite(num)) {
+            merged[field] = num;
+          }
+        }
+      }
+
+      const incomingGenres = Array.isArray(raw.genres)
+        ? raw.genres
+            .filter((g) => typeof g === 'string')
+            .map((g) => g.trim().toLowerCase())
+            .filter(Boolean)
+        : [];
+      merged.genres = uniqueStrings([...(merged.genres || []), ...incomingGenres]);
+
+      const incomingPlaylists = [
+        ...(Array.isArray(raw.playlistNames) ? raw.playlistNames : []),
+        ...(typeof raw.playlistName === 'string' && raw.playlistName.trim()
+          ? [raw.playlistName.trim()]
+          : []),
+      ];
+      merged.playlistNames = uniqueStrings([
+        ...(merged.playlistNames || []),
+        ...incomingPlaylists,
+      ]);
+
+      merged.updatedAt = nowTs;
+      bySongKey.set(songKey, merged);
+      dirtyKeys.add(songKey);
+    }
+
+    if (dirtyKeys.size === 0) return 0;
+    const toPersist = Array.from(dirtyKeys, (k) => bySongKey.get(k));
+    await activeDriver.putMany('track_features', toPersist);
+    return toPersist.length;
+  }
+
+  async function getAllTrackFeatures() {
+    const all = await activeDriver.getAll('track_features');
+    all.sort((a, b) => {
+      const kA = String(a?.songKey ?? '');
+      const kB = String(b?.songKey ?? '');
+      return kA < kB ? -1 : kA > kB ? 1 : 0;
+    });
+    return all;
+  }
+
+  async function getTrackFeature(songKey) {
+    if (!songKey || typeof songKey !== 'string') return null;
+    const found = await activeDriver.get('track_features', songKey.trim());
+    return found || null;
+  }
+
   async function getStorageStats() {
     const [
       allEvents,
@@ -1055,6 +1199,7 @@ export function createRecStorage({
       rollupsCount,
       seedCacheCount,
       tagCacheCount,
+      trackFeaturesCount,
       lastCompactionAt,
     ] = await Promise.all([
       activeDriver.getAll('events'),
@@ -1062,6 +1207,7 @@ export function createRecStorage({
       activeDriver.count('rollups'),
       activeDriver.count('seed_cache'),
       activeDriver.count('tag_cache'),
+      activeDriver.count('track_features'),
       getMeta('lastCompactionAt', 0),
     ]);
 
@@ -1083,6 +1229,7 @@ export function createRecStorage({
       rollupsCount,
       seedCacheCount,
       tagCacheCount,
+      trackFeaturesCount,
       lastCompactionAt,
     };
   }
@@ -1452,11 +1599,12 @@ export function createRecStorage({
   }
 
   async function exportData({ includeImpressions = false } = {}) {
-    const [events, rollups, allMetaRecords, impressions] = await Promise.all([
+    const [events, rollups, allMetaRecords, impressions, trackFeatures] = await Promise.all([
       getEvents(),
       getRollups(),
       activeDriver.getAll('meta'),
       includeImpressions ? getImpressions() : Promise.resolve([]),
+      getAllTrackFeatures(),
     ]);
 
     const meta = {};
@@ -1473,6 +1621,7 @@ export function createRecStorage({
       rollups,
       meta,
       impressions,
+      trackFeatures,
     };
   }
 
@@ -1570,7 +1719,13 @@ export function createRecStorage({
       }
     }
 
-    // 4. Merge meta entries (unioning set/array structures)
+    // 4. Optional trackFeatures (backwards-compatible with v1 exports omitting trackFeatures)
+    let importedTrackFeatures = 0;
+    if (Array.isArray(payload.trackFeatures) && payload.trackFeatures.length > 0) {
+      importedTrackFeatures = await upsertTrackFeaturesBatch(payload.trackFeatures);
+    }
+
+    // 5. Merge meta entries (unioning set/array structures)
     const incomingMeta = {};
     if (Array.isArray(payload.meta)) {
       for (const entry of payload.meta) {
@@ -1626,6 +1781,7 @@ export function createRecStorage({
       importedEvents: incomingEvents.length,
       importedRollups: incomingRollups.length,
       importedImpressions: incomingImpressions.length,
+      importedTrackFeatures,
     };
   }
 
@@ -1651,14 +1807,18 @@ export function createRecStorage({
       };
     }
 
-    await activeDriver.clearMany([
+    const storesToClear = [
       'events',
       'impressions',
       'seed_cache',
       'tag_cache',
       'rollups',
       'meta',
-    ]);
+    ];
+    if (!keepPreferences) {
+      storesToClear.push('track_features');
+    }
+    await activeDriver.clearMany(storesToClear);
 
     if (!keepPreferences) {
       // Explicitly wipe mirror bypassing empty-overwrite guard so deleted history never resurrects
@@ -1712,6 +1872,9 @@ export function createRecStorage({
     setTagCache,
     getTagCache,
     getRollups,
+    upsertTrackFeaturesBatch,
+    getAllTrackFeatures,
+    getTrackFeature,
     getMeta,
     setMeta,
     getStorageStats,

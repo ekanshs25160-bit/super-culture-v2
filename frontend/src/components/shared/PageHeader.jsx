@@ -39,8 +39,8 @@ export default function PageHeader({
       )}
 
       {/* Main Title Row with Optional Back Button & Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 sm:flex-1">
           {(backTo || onBack) && (
             <button
               onClick={handleBack}
@@ -57,7 +57,7 @@ export default function PageHeader({
         </div>
 
         {children && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto max-w-full min-w-0">
             {children}
           </div>
         )}

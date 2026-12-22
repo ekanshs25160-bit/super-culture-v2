@@ -768,19 +768,89 @@ export class YouTubeService {
 
   public async getUpNext(videoId: string): Promise<TrackMeta[]> {
     const client = await this.getClient();
-    const upNext = await client.music.getUpNext(videoId);
     const tracks: TrackMeta[] = [];
+    const seenIds = new Set<string>([videoId]);
+
+    // Primary: YouTube Music "Related" ("You might also like") returns ~20 genuinely
+    // similar tracks even without user cookies, whereas unauthenticated `/next` (`getUpNext`)
+    // often returns only a handful of unrelated trending/nursery-rhyme items.
+    try {
+      const related: any = await client.music.getRelated(videoId);
+      const sections: any[] = Array.isArray(related?.contents) ? related.contents : [];
+      const songSection =
+        sections.find((s) =>
+          /you might also like|similar|related songs/i.test(
+            String(s?.header?.title?.text || s?.title?.text || '')
+          )
+        ) ||
+        sections.find(
+          (s) =>
+            Array.isArray(s?.contents) &&
+            s.contents.some((it: any) => it?.type === 'MusicResponsiveListItem' && (it?.id || it?.video_id))
+        );
+
+      const relItems: any[] = Array.isArray(songSection?.contents) ? songSection.contents : [];
+      for (const item of relItems) {
+        const id = item?.id || item?.video_id;
+        if (!id || typeof id !== 'string' || seenIds.has(id)) continue;
+        seenIds.add(id);
+
+        const title = item?.title?.text || item?.title || 'Unknown Title';
+        const artist =
+          (Array.isArray(item?.artists) &&
+            item.artists
+              .map((a: any) => a?.name)
+              .filter(Boolean)
+              .join(', ')) ||
+          (typeof item?.author === 'string' ? item.author : item?.author?.name) ||
+          'Unknown Artist';
+        const rawThumb =
+          item?.thumbnail?.contents?.[0]?.url ||
+          item?.thumbnail?.[0]?.url ||
+          item?.thumbnails?.[0]?.url;
+
+        tracks.push({
+          videoId: id,
+          title,
+          artist,
+          duration: item?.duration?.seconds,
+          durationFormatted: item?.duration?.text,
+          thumbnailUrl: upscaleThumbnail(rawThumb),
+          album: item?.album?.name,
+        });
+      }
+    } catch (err: any) {
+      console.warn('[YouTubeService] getRelated failed, falling back to getUpNext:', err?.message || err);
+    }
+
+    if (tracks.length > 0) {
+      return tracks;
+    }
+
+    // Fallback: youtubei.js v18 PlaylistPanelVideo uses `video_id` and `thumbnail` (not `id` / `thumbnails`).
+    const upNext = await client.music.getUpNext(videoId);
     const contents = upNext.contents || [];
 
     for (const item of contents) {
       const song = item as any;
-      if (!song.id || song.id === videoId) continue;
+      const id = song.video_id || song.id;
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
 
-      const rawThumb = song.thumbnails?.[0]?.url;
+      const rawThumb = song.thumbnail?.[0]?.url || song.thumbnails?.[0]?.url;
+      const artist =
+        (Array.isArray(song.artists) &&
+          song.artists
+            .map((a: any) => a?.name)
+            .filter(Boolean)
+            .join(', ')) ||
+        (typeof song.author === 'string' ? song.author : song.author?.name) ||
+        'Unknown Artist';
+
       tracks.push({
-        videoId: song.id,
+        videoId: id,
         title: song.title?.text || song.title || 'Unknown Title',
-        artist: song.artists?.[0]?.name || 'Unknown Artist',
+        artist,
         duration: song.duration?.seconds,
         durationFormatted: song.duration?.text,
         thumbnailUrl: upscaleThumbnail(rawThumb),

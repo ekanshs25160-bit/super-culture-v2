@@ -15,6 +15,7 @@ export default function PlaylistCard({
   onPlay,
   onDelete,
   isLikedSongs = false,
+  compactMobile = false,
 }) {
   const handlePlayClick = (e) => {
     e.stopPropagation();
@@ -35,10 +36,18 @@ export default function PlaylistCard({
         }
       }}
       aria-label={`Open playlist ${title}`}
-      className="sc-card sc-card-hover p-3.5 rounded-2xl flex flex-col justify-between group cursor-pointer transition select-none"
+      className={`sc-card sc-card-hover group cursor-pointer transition select-none flex ${
+        compactMobile
+          ? 'flex-row sm:flex-col items-center sm:items-stretch justify-between gap-3 sm:gap-0 px-3.5 py-3 sm:p-3.5 rounded-xl sm:rounded-2xl'
+          : 'flex-col justify-between p-3.5 rounded-2xl'
+      }`}
     >
-      {/* Square Cover Art with Play Button Hover */}
-      <div className="relative aspect-square rounded-xl overflow-hidden mb-3 border border-white/10 bg-black/40">
+      {/* Square Cover Art with Play Button Hover (hidden on mobile when compactMobile) */}
+      <div
+        className={`relative aspect-square rounded-xl overflow-hidden mb-3 border border-white/10 bg-black/40 ${
+          compactMobile ? 'hidden sm:block' : ''
+        }`}
+      >
         {isLikedSongs ? (
           <div className="w-full h-full bg-[#17171A] flex items-center justify-center">
             <Heart className="w-12 h-12 text-[#1ED760] fill-current" aria-hidden="true" />
@@ -76,9 +85,9 @@ export default function PlaylistCard({
       </div>
 
       {/* Meta Labels & Titles */}
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1 sm:flex-none">
         {tag && (
-          <span className="meta-label text-[9px] text-[#1ED760] block tracking-wider mb-1">
+          <span className="meta-label text-[9px] text-[#1ED760] block tracking-wider mb-0.5 sm:mb-1">
             {tag}
           </span>
         )}
@@ -91,6 +100,31 @@ export default function PlaylistCard({
           </p>
         )}
       </div>
+
+      {/* Compact Mobile-only Action Controls (no cover image needed) */}
+      {compactMobile && (
+        <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+          {onDelete && !isLikedSongs && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete();
+              }}
+              aria-label={`Delete playlist ${title}`}
+              className="shrink-0 min-w-[36px] min-h-[36px] rounded-full bg-white/5 hover:bg-[#FF5A5F] text-[#8A8A8E] hover:text-white border border-white/10 flex items-center justify-center transition cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            onClick={handlePlayClick}
+            aria-label={`Play ${title}`}
+            className="shrink-0 min-w-[36px] min-h-[36px] rounded-full bg-[#1ED760] text-[#0B0B0C] flex items-center justify-center shadow-md active:scale-95 transition cursor-pointer"
+          >
+            <Play className="w-3.5 h-3.5 fill-current ml-0.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </article>
   );
 }

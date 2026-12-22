@@ -124,6 +124,23 @@ export function parseRawCsv(text, customDelimiter) {
 }
 
 /**
+ * Derives a clean playlist name from a CSV filename, stripping the extension,
+ * trailing copy suffixes like `(1)` / `(2)`, and underscores.
+ *
+ * @param {string} filename
+ * @returns {string}
+ */
+export function derivePlaylistNameFromFilename(filename) {
+  if (typeof filename !== 'string' || !filename.trim()) {
+    return 'Imported CSV Playlist';
+  }
+  const withoutExt = filename.trim().replace(/\.[^/.]+$/, '');
+  const withoutCopy = withoutExt.replace(/\s*\(\d+\)\s*$/, '');
+  const cleaned = withoutCopy.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned || withoutExt.trim() || 'Imported CSV Playlist';
+}
+
+/**
  * Normalizes duration string or number into milliseconds.
  * Supports: 234000 (ms), 234 (sec), "3:54", "03:54", "1:02:15".
  * @param {string|number} raw
@@ -232,10 +249,33 @@ export function getPrimaryArtist(artist) {
   return (parts[0] || '').trim();
 }
 
+function parseOptionalNumber(raw) {
+  if (raw === null || raw === undefined) return null;
+  const str = String(raw).trim();
+  if (!str) return null;
+  const num = Number(str);
+  return Number.isFinite(num) ? num : null;
+}
+
+function parseGenresList(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  const seen = new Set();
+  const out = [];
+  for (const part of raw.split(',')) {
+    const clean = part.trim().toLowerCase();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 /**
- * Parses a playlist CSV string into clean track row objects.
+ * Parses a playlist CSV string into clean track row objects, extracting optional
+ * Exportify audio features and genres when present.
  * @param {string} csvContent
- * @returns {{ tracks: Array<{ title: string, artist: string, album?: string, artworkUrl?: string, durationMs?: number|null }>, errors: string[] }}
+ * @returns {{ tracks: Array<object>, errors: string[] }}
  */
 export function parseCsvPlaylist(csvContent) {
   const rows = parseRawCsv(csvContent);
@@ -314,6 +354,41 @@ export function parseCsvPlaylist(csvContent) {
     'time',
   ]);
 
+  // Optional Exportify metadata & audio feature columns
+  const isrcIdx = findColumnIndex(headers, ['isrc']);
+  const releaseDateIdx = findColumnIndex(headers, ['release date', 'release_date', 'album release date']);
+  const popularityIdx = findColumnIndex(headers, ['popularity', 'track popularity']);
+  const genresIdx = findColumnIndex(headers, ['genres', 'artist genres', 'genre']);
+  const danceabilityIdx = findColumnIndex(headers, ['danceability']);
+  const energyIdx = findColumnIndex(headers, ['energy']);
+  const valenceIdx = findColumnIndex(headers, ['valence']);
+  const acousticnessIdx = findColumnIndex(headers, ['acousticness']);
+  const instrumentalnessIdx = findColumnIndex(headers, ['instrumentalness']);
+  const speechinessIdx = findColumnIndex(headers, ['speechiness']);
+  const livenessIdx = findColumnIndex(headers, ['liveness']);
+  const loudnessIdx = findColumnIndex(headers, ['loudness']);
+  const tempoIdx = findColumnIndex(headers, ['tempo', 'bpm']);
+  const modeIdx = findColumnIndex(headers, ['mode']);
+  const keyIdx = findColumnIndex(headers, ['key']);
+
+  const hasAnyFeatureColumns = [
+    isrcIdx,
+    releaseDateIdx,
+    popularityIdx,
+    genresIdx,
+    danceabilityIdx,
+    energyIdx,
+    valenceIdx,
+    acousticnessIdx,
+    instrumentalnessIdx,
+    speechinessIdx,
+    livenessIdx,
+    loudnessIdx,
+    tempoIdx,
+    modeIdx,
+    keyIdx,
+  ].some((idx) => idx !== -1);
+
   if (titleIdx === -1 && artistIdx === -1) {
     // If no recognizable headers, check if row 0 could be data (e.g. title, artist)
     if (rows[0].length >= 2) {
@@ -366,13 +441,33 @@ export function parseCsvPlaylist(csvContent) {
       continue;
     }
 
-    tracks.push({
+    const record = {
       title,
       artist: artist || 'Unknown Artist',
       album,
       artworkUrl,
       durationMs,
-    });
+    };
+
+    if (hasAnyFeatureColumns) {
+      record.isrc = isrcIdx !== -1 ? (row[isrcIdx] || '').trim() : '';
+      record.releaseDate = releaseDateIdx !== -1 ? (row[releaseDateIdx] || '').trim() : '';
+      record.popularity = popularityIdx !== -1 ? parseOptionalNumber(row[popularityIdx]) : null;
+      record.genres = genresIdx !== -1 ? parseGenresList(row[genresIdx]) : [];
+      record.danceability = danceabilityIdx !== -1 ? parseOptionalNumber(row[danceabilityIdx]) : null;
+      record.energy = energyIdx !== -1 ? parseOptionalNumber(row[energyIdx]) : null;
+      record.valence = valenceIdx !== -1 ? parseOptionalNumber(row[valenceIdx]) : null;
+      record.acousticness = acousticnessIdx !== -1 ? parseOptionalNumber(row[acousticnessIdx]) : null;
+      record.instrumentalness = instrumentalnessIdx !== -1 ? parseOptionalNumber(row[instrumentalnessIdx]) : null;
+      record.speechiness = speechinessIdx !== -1 ? parseOptionalNumber(row[speechinessIdx]) : null;
+      record.liveness = livenessIdx !== -1 ? parseOptionalNumber(row[livenessIdx]) : null;
+      record.loudness = loudnessIdx !== -1 ? parseOptionalNumber(row[loudnessIdx]) : null;
+      record.tempo = tempoIdx !== -1 ? parseOptionalNumber(row[tempoIdx]) : null;
+      record.mode = modeIdx !== -1 ? parseOptionalNumber(row[modeIdx]) : null;
+      record.key = keyIdx !== -1 ? parseOptionalNumber(row[keyIdx]) : null;
+    }
+
+    tracks.push(record);
   }
 
   return { tracks, errors };

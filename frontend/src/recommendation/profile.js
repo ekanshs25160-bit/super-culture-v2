@@ -22,6 +22,13 @@ import {
   getEventBaseWeight,
 } from './events.js';
 
+import {
+  normalizeFeatureVector,
+  computeTrackMoodFit,
+  buildArtistFeatureCentroids,
+  buildLearnedMoodCentroid,
+} from './features.js';
+
 export const HALF_LIFE_DAYS = 30;
 export const MOOD_RAMP_THRESHOLD = 15;
 export const MAX_MOOD_ALPHA = 0.85;
@@ -32,12 +39,92 @@ export const LOOP_SCORE_CAP = 4.0;
 export const MAX_TOP_SEEDS = 8;
 export const MAX_SEEDS_PER_ARTIST = 2;
 export const MAX_TOP_ARTISTS = 10;
+export const MAX_MOST_PLAYED = 10;
+export const FREQUENCY_BONUS_CAP = 0.35;
+export const FREQUENCY_BONUS_SCALE = 0.12;
 export const FEATURED_ARTIST_SHARE = 0.4;
 export const SEED_ARTIST_BASELINE_WEIGHT = 1.5;
 export const DEFAULT_LIBRARY_FALLBACK_AGE_DAYS = 14;
 export const DAY_MS = 86_400_000;
 
 const POSITIVE_PLAY_OUTCOMES = new Set(['completed', 'replayed', 'partial']);
+const COUNTED_PLAY_OUTCOMES = new Set(['completed', 'replayed']);
+
+function extractThumbnailUrl(track) {
+  if (!track || typeof track !== 'object') return '';
+  if (typeof track.thumbnail === 'string' && track.thumbnail.trim()) {
+    return track.thumbnail.trim();
+  }
+  if (typeof track.thumbnailUrl === 'string' && track.thumbnailUrl.trim()) {
+    return track.thumbnailUrl.trim();
+  }
+  if (typeof track.thumbnail_url === 'string' && track.thumbnail_url.trim()) {
+    return track.thumbnail_url.trim();
+  }
+  if (typeof track.cover === 'string' && track.cover.trim()) {
+    return track.cover.trim();
+  }
+  if (typeof track.albumArt === 'string' && track.albumArt.trim()) {
+    return track.albumArt.trim();
+  }
+  if (Array.isArray(track.thumbnails) && track.thumbnails.length > 0) {
+    const last = track.thumbnails[track.thumbnails.length - 1];
+    if (typeof last?.url === 'string') return last.url;
+  }
+  return '';
+}
+
+function computeFrequencyBonus(distinctDaysCount) {
+  const safeDays = Number.isFinite(Number(distinctDaysCount))
+    ? Math.max(0, Number(distinctDaysCount))
+    : 0;
+  return Math.min(FREQUENCY_BONUS_CAP, FREQUENCY_BONUS_SCALE * Math.log2(1 + safeDays));
+}
+
+function resolveTopMoodFromMap(playsByMoodMap) {
+  let bestMood = 'unspecified';
+  let bestPlays = 0;
+  let bestPlayedMs = -1;
+  let bestLastPlayedAt = -1;
+
+  for (const [mood, stats] of playsByMoodMap.entries()) {
+    if (!mood || mood === 'unspecified' || !stats || stats.plays <= 0) continue;
+    const isBetter =
+      stats.plays > bestPlays ||
+      (stats.plays === bestPlays && stats.playedMs > bestPlayedMs) ||
+      (stats.plays === bestPlays &&
+        stats.playedMs === bestPlayedMs &&
+        stats.lastPlayedAt > bestLastPlayedAt) ||
+      (stats.plays === bestPlays &&
+        stats.playedMs === bestPlayedMs &&
+        stats.lastPlayedAt === bestLastPlayedAt &&
+        mood < bestMood);
+
+    if (isBetter) {
+      bestMood = mood;
+      bestPlays = stats.plays;
+      bestPlayedMs = stats.playedMs;
+      bestLastPlayedAt = stats.lastPlayedAt;
+    }
+  }
+
+  let totalMoodTaggedPlays = 0;
+  for (const [mood, stats] of playsByMoodMap.entries()) {
+    if (mood && mood !== 'unspecified' && stats && stats.plays > 0) {
+      totalMoodTaggedPlays += stats.plays;
+    }
+  }
+
+  const moodShare =
+    bestMood !== 'unspecified' && totalMoodTaggedPlays > 0
+      ? bestPlays / totalMoodTaggedPlays
+      : 0;
+
+  return {
+    topMood: bestMood,
+    moodShare,
+  };
+}
 
 /**
  * Exponential time-decay factor with a 30-day half-life.
@@ -132,7 +219,13 @@ function ensureSongBucket(acc, songKey) {
       canonicalArtist: '',
       featuredArtists: [],
       scriptBucket: 'other',
+      thumbnail: '',
       lastTs: 0,
+      totalPlays: 0,
+      totalPlayedMs: 0,
+      lastPlayedAt: 0,
+      distinctDaysGlobal: new Set(),
+      playsByMood: new Map(), // mood -> { plays, playedMs, distinctDays: Set, lastPlayedAt }
       positivePlays: [], // [{ weight, ts, mood, timeBucket }] (daily-credit capped)
       negativePlays: [], // [{ weight, ts, mood, timeBucket }] (uncapped skips)
       feedbackSignals: [], // [{ action, weight, ts, mood, timeBucket }] (uncapped explicit feedback)
@@ -294,15 +387,18 @@ export function applyEventToAccumulator(acc, event) {
   }
 
   const bucket = ensureSongBucket(acc, songKey);
+  const thumbnail = extractThumbnailUrl(event);
   if (ts >= bucket.lastTs) {
     bucket.lastTs = ts;
     if (videoId) bucket.videoId = videoId;
     if (displayTitle) bucket.title = displayTitle;
     if (displayArtist) bucket.artist = displayArtist;
+    if (thumbnail) bucket.thumbnail = thumbnail;
   } else {
     if (!bucket.videoId && videoId) bucket.videoId = videoId;
     if (!bucket.title && displayTitle) bucket.title = displayTitle;
     if (!bucket.artist && displayArtist) bucket.artist = displayArtist;
+    if (!bucket.thumbnail && thumbnail) bucket.thumbnail = thumbnail;
   }
   if (!bucket.canonicalArtist && canonicalArtist) {
     bucket.canonicalArtist = canonicalArtist;
@@ -317,6 +413,42 @@ export function applyEventToAccumulator(acc, event) {
   }
 
   if (isPlay) {
+    // Exact play counter (completed/replayed ONLY; uncapped by daily credit limit so UI counts stay exact)
+    if (COUNTED_PLAY_OUTCOMES.has(event.outcome)) {
+      const playedMs = Number.isFinite(Number(event.playedMs))
+        ? Math.max(0, Number(event.playedMs))
+        : 0;
+      const utcDay = ts > 0 ? toUtcDayKey(ts) : '';
+
+      bucket.totalPlays += 1;
+      bucket.totalPlayedMs += playedMs;
+      if (ts > bucket.lastPlayedAt) {
+        bucket.lastPlayedAt = ts;
+      }
+      if (utcDay) {
+        bucket.distinctDaysGlobal.add(utcDay);
+      }
+
+      let moodEntry = bucket.playsByMood.get(mood);
+      if (!moodEntry) {
+        moodEntry = {
+          plays: 0,
+          playedMs: 0,
+          distinctDays: new Set(),
+          lastPlayedAt: 0,
+        };
+        bucket.playsByMood.set(mood, moodEntry);
+      }
+      moodEntry.plays += 1;
+      moodEntry.playedMs += playedMs;
+      if (utcDay) {
+        moodEntry.distinctDays.add(utcDay);
+      }
+      if (ts > moodEntry.lastPlayedAt) {
+        moodEntry.lastPlayedAt = ts;
+      }
+    }
+
     const weight = getEventBaseWeight(event);
     if (POSITIVE_PLAY_OUTCOMES.has(event.outcome)) {
       if (weight > 0) {
@@ -401,6 +533,8 @@ export function buildTasteProfile({
   rollups = [],
   likedTracks = [],
   playlistTracks = [],
+  playlists = [],
+  trackFeatures = [],
   explicitState = null,
   seedArtists = [],
   activeMood: rawActiveMood = 'unspecified',
@@ -477,8 +611,25 @@ export function buildTasteProfile({
   const likedVideoIds = new Set(acc.likedVideoIds);
   const likedSongKeys = new Set(acc.likedSongKeys);
 
-  // Track metadata directory for seed hydration
+  // Track metadata directory & per-song play-count directory (raw events + compacted rollups)
   const songMeta = new Map();
+  const songPlayStats = new Map();
+
+  const ensureSongPlayStats = (sk) => {
+    let st = songPlayStats.get(sk);
+    if (!st) {
+      st = {
+        totalPlays: 0,
+        totalPlayedMs: 0,
+        lastPlayedAt: 0,
+        distinctDaysGlobal: new Set(),
+        playsByMood: new Map(), // mood -> { plays, playedMs, distinctDays: Set, lastPlayedAt }
+      };
+      songPlayStats.set(sk, st);
+    }
+    return st;
+  };
+
   for (const [songKey, b] of acc.songs.entries()) {
     songMeta.set(songKey, {
       videoId: b.videoId,
@@ -488,7 +639,27 @@ export function buildTasteProfile({
       canonicalArtist: b.canonicalArtist,
       featuredArtists: [...b.featuredArtists],
       scriptBucket: b.scriptBucket,
+      thumbnail: b.thumbnail || '',
     });
+
+    if (b.totalPlays > 0) {
+      const clonedMoodMap = new Map();
+      for (const [m, entry] of b.playsByMood.entries()) {
+        clonedMoodMap.set(m, {
+          plays: entry.plays,
+          playedMs: entry.playedMs,
+          distinctDays: new Set(entry.distinctDays),
+          lastPlayedAt: entry.lastPlayedAt,
+        });
+      }
+      songPlayStats.set(songKey, {
+        totalPlays: b.totalPlays,
+        totalPlayedMs: b.totalPlayedMs,
+        lastPlayedAt: b.lastPlayedAt,
+        distinctDaysGlobal: new Set(b.distinctDaysGlobal),
+        playsByMood: clonedMoodMap,
+      });
+    }
   }
 
   const artistDisplayNames = new Map(acc.artistDisplayNames);
@@ -497,6 +668,7 @@ export function buildTasteProfile({
     if (!info.songKey) return info;
     const title = resolveTrackTitleDisplay(track);
     const artist = resolveTrackArtistDisplay(track);
+    const thumbnail = extractThumbnailUrl(track);
     if (info.canonicalArtist && artist && !artistDisplayNames.has(info.canonicalArtist)) {
       const primary = normalizeArtist(artist).primaryArtist || artist;
       artistDisplayNames.set(info.canonicalArtist, primary);
@@ -511,6 +683,7 @@ export function buildTasteProfile({
         canonicalArtist: info.canonicalArtist,
         featuredArtists: info.featuredArtists,
         scriptBucket: info.scriptBucket,
+        thumbnail,
       });
     } else {
       if (!existing.videoId && info.videoId) existing.videoId = info.videoId;
@@ -519,6 +692,7 @@ export function buildTasteProfile({
       if (!existing.canonicalArtist && info.canonicalArtist) {
         existing.canonicalArtist = info.canonicalArtist;
       }
+      if (!existing.thumbnail && thumbnail) existing.thumbnail = thumbnail;
       if (existing.scriptBucket === 'other' && info.scriptBucket !== 'other') {
         existing.scriptBucket = info.scriptBucket;
       }
@@ -625,6 +799,43 @@ export function buildTasteProfile({
         rollupMoodEvents += rollupCount;
       }
 
+      // Fold completed + replayed counts from monthly rollup into exact most-played stats
+      const rollupCountedPlays = totalComp + replays;
+      if (rollupCountedPlays > 0) {
+        const st = ensureSongPlayStats(songKey);
+        const rPlayedMs = Math.max(0, Number(r.playedMs) || 0);
+        const rLastTs = Number.isFinite(Number(r.lastTs)) ? Number(r.lastTs) : 0;
+        const rDayKey = rLastTs > 0 ? toUtcDayKey(rLastTs) : '';
+
+        st.totalPlays += rollupCountedPlays;
+        st.totalPlayedMs += rPlayedMs;
+        if (rLastTs > st.lastPlayedAt) {
+          st.lastPlayedAt = rLastTs;
+        }
+        if (rDayKey) {
+          st.distinctDaysGlobal.add(rDayKey);
+        }
+
+        let moodEntry = st.playsByMood.get(rollupMood);
+        if (!moodEntry) {
+          moodEntry = {
+            plays: 0,
+            playedMs: 0,
+            distinctDays: new Set(),
+            lastPlayedAt: 0,
+          };
+          st.playsByMood.set(rollupMood, moodEntry);
+        }
+        moodEntry.plays += rollupCountedPlays;
+        moodEntry.playedMs += rPlayedMs;
+        if (rDayKey) {
+          moodEntry.distinctDays.add(rDayKey);
+        }
+        if (rLastTs > moodEntry.lastPlayedAt) {
+          moodEntry.lastPlayedAt = rLastTs;
+        }
+      }
+
       const rawPos =
         manualComp * BASE_WEIGHTS.completed +
         autoComp * BASE_WEIGHTS.completed * AUTOPLAY_MULTIPLIERS.completed +
@@ -657,6 +868,7 @@ export function buildTasteProfile({
           canonicalArtist: r.canonicalArtist || '',
           featuredArtists: [],
           scriptBucket: 'other',
+          thumbnail: '',
         });
       }
     }
@@ -691,26 +903,33 @@ export function buildTasteProfile({
     }
   }
 
-  // 4. Fold baseline library playlistTracks (+2.0) without double-counting songs with add_to_playlist events
+  // 4. Fold baseline library playlistTracks (+2.0) without double-counting songs with add_to_playlist events.
+  // Skip playlists flagged `isGeneratedMix: true` (and tracks tagged `isGeneratedMix: true`) to prevent feedback-loop pollution.
+  const allBaselinePlaylistTracks = [
+    ...(Array.isArray(playlistTracks) ? playlistTracks : []),
+    ...(Array.isArray(playlists)
+      ? playlists.flatMap((p) =>
+          p && !p.isGeneratedMix && Array.isArray(p.tracks) ? p.tracks : []
+        )
+      : []),
+  ];
   const seenBaselinePlaylistSongs = new Set();
-  if (Array.isArray(playlistTracks)) {
-    for (const track of playlistTracks) {
-      if (!track || typeof track !== 'object') continue;
-      const info = registerTrackMeta(track);
-      if (!info.songKey || seenBaselinePlaylistSongs.has(info.songKey)) continue;
-      seenBaselinePlaylistSongs.add(info.songKey);
+  for (const track of allBaselinePlaylistTracks) {
+    if (!track || typeof track !== 'object' || track.isGeneratedMix === true) continue;
+    const info = registerTrackMeta(track);
+    if (!info.songKey || seenBaselinePlaylistSongs.has(info.songKey)) continue;
+    seenBaselinePlaylistSongs.add(info.songKey);
 
-      const songAcc = acc.songs.get(info.songKey);
-      if (songAcc?.hasExplicitPlaylistSignal) {
-        continue;
-      }
-
-      const d =
-        track.addedAt !== undefined && track.addedAt !== null
-          ? computeDecay(track.addedAt)
-          : decayFactor(DEFAULT_LIBRARY_FALLBACK_AGE_DAYS);
-      addMapScore(globalUncappedBySong, info.songKey, BASE_WEIGHTS.add_to_playlist * d);
+    const songAcc = acc.songs.get(info.songKey);
+    if (songAcc?.hasExplicitPlaylistSignal) {
+      continue;
     }
+
+    const d =
+      track.addedAt !== undefined && track.addedAt !== null
+        ? computeDecay(track.addedAt)
+        : decayFactor(DEFAULT_LIBRARY_FALLBACK_AGE_DAYS);
+    addMapScore(globalUncappedBySong, info.songKey, BASE_WEIGHTS.add_to_playlist * d);
   }
 
   // 5. Combine loop-capped positive plays + uncapped negative/feedback into raw song & artist maps
@@ -931,7 +1150,70 @@ export function buildTasteProfile({
   });
   const slicedTopArtists = topArtists.slice(0, MAX_TOP_ARTISTS);
 
-  // 9. Top Seeds Selection (max 8, at most 2 per canonicalArtist)
+  // 9. Build Acoustic Feature Library & Learned Active-Mood Centroid (Exportify CSV metadata)
+  const trackFeaturesBySongKey = new Map();
+  if (trackFeatures instanceof Map) {
+    for (const [k, rec] of trackFeatures.entries()) {
+      if (!rec || typeof rec !== 'object') continue;
+      const sk = String(rec.songKey || k || '').trim();
+      if (!sk) continue;
+      trackFeaturesBySongKey.set(sk, {
+        ...rec,
+        songKey: sk,
+        canonicalArtist:
+          typeof rec.canonicalArtist === 'string' && rec.canonicalArtist.trim()
+            ? rec.canonicalArtist.trim().toLowerCase()
+            : normalizeArtist(rec.artist).canonicalArtist,
+        vector: normalizeFeatureVector(rec.vector || rec),
+        genres: Array.isArray(rec.genres) ? rec.genres : [],
+      });
+    }
+  } else if (Array.isArray(trackFeatures)) {
+    for (const rec of trackFeatures) {
+      if (!rec || typeof rec !== 'object') continue;
+      const built = rec.songKey ? null : buildSongKey(rec);
+      const sk = String(rec.songKey || built?.songKey || '').trim();
+      if (!sk) continue;
+      trackFeaturesBySongKey.set(sk, {
+        ...rec,
+        songKey: sk,
+        canonicalArtist:
+          typeof rec.canonicalArtist === 'string' && rec.canonicalArtist.trim()
+            ? rec.canonicalArtist.trim().toLowerCase()
+            : built?.canonicalArtist || normalizeArtist(rec.artist).canonicalArtist,
+        vector: normalizeFeatureVector(rec.vector || rec),
+        genres: Array.isArray(rec.genres) ? rec.genres : [],
+      });
+    }
+  }
+
+  const artistCentroids = buildArtistFeatureCentroids(trackFeaturesBySongKey);
+
+  const moodPlaysForCentroid = [];
+  if (activeMood !== 'unspecified') {
+    for (const [sk, st] of songPlayStats.entries()) {
+      const mStats = st?.playsByMood?.get(activeMood);
+      if (!mStats || mStats.plays <= 0) continue;
+      const meta = songMeta.get(sk) || {};
+      const decay = computeDecay(mStats.lastPlayedAt);
+      moodPlaysForCentroid.push({
+        songKey: sk,
+        canonicalArtist: meta.canonicalArtist || '',
+        artist: meta.artist || '',
+        plays: mStats.plays,
+        weight: mStats.plays * Math.max(0.2, decay),
+      });
+    }
+  }
+
+  const activeMoodCentroid = buildLearnedMoodCentroid({
+    mostPlayedEvents: moodPlaysForCentroid,
+    trackFeaturesMap: trackFeaturesBySongKey,
+    artistCentroids,
+    activeMood,
+  });
+
+  // 10. Top Seeds Selection (max 8, at most 2 per canonicalArtist)
   const isSparseEventsForFavoritesRadio =
     acc.processedEventIds.size < 3 &&
     totalPlaySignals < 3 &&
@@ -948,6 +1230,36 @@ export function buildTasteProfile({
     if (meta.canonicalArtist && hiddenArtists.has(meta.canonicalArtist)) continue;
 
     const moodScore = moodSongScores.get(sk) || 0;
+    const stats = songPlayStats.get(sk);
+    const totalPlays = stats?.totalPlays || 0;
+    const playsInMood =
+      activeMood !== 'unspecified'
+        ? stats?.playsByMood.get(activeMood)?.plays || 0
+        : 0;
+    const distinctDaysForBonus =
+      activeMood !== 'unspecified'
+        ? stats?.playsByMood.get(activeMood)?.distinctDays.size || 0
+        : stats?.distinctDaysGlobal.size || 0;
+    const frequencyBonus = computeFrequencyBonus(distinctDaysForBonus);
+    let acousticSeedBoost = 0;
+    if (activeMood !== 'unspecified') {
+      const exactFeature = trackFeaturesBySongKey.get(sk);
+      const artistFeature =
+        !exactFeature && meta.canonicalArtist
+          ? artistCentroids.get(meta.canonicalArtist)
+          : null;
+      const featSource = exactFeature || artistFeature;
+      if (featSource) {
+        const fit = computeTrackMoodFit(featSource, activeMood).score;
+        const scale = eventsInActiveMood < MOOD_RAMP_THRESHOLD ? 0.5 : 0.25;
+        acousticSeedBoost = Math.max(0, (fit - 0.5) * scale);
+      }
+    }
+    const seedRankScore = score + frequencyBonus + acousticSeedBoost;
+    const { topMood } = stats
+      ? resolveTopMoodFromMap(stats.playsByMood)
+      : { topMood: 'unspecified' };
+
     const reasonHint = isSparseEventsForFavoritesRadio
       ? 'favorites_radio'
       : alpha > 0.25 && moodScore > 0
@@ -966,17 +1278,23 @@ export function buildTasteProfile({
       canonicalArtist: meta.canonicalArtist || '',
       score,
       moodScore,
+      frequencyBonus,
+      seedRankScore,
+      playsInMood,
+      totalPlays,
+      topMood,
       reasonHint,
     });
   }
 
   seedPool.sort((a, b) => {
-    // Prefer seeds with playable videoIds when scores tie, and prioritize positive mood evidence when alpha > 0.25
+    // Prefer seeds with positive mood evidence when alpha > 0.25, then score + multi-day frequency bonus
     if (alpha > 0.25) {
       const aHasMood = a.moodScore > 0 ? 1 : 0;
       const bHasMood = b.moodScore > 0 ? 1 : 0;
       if (bHasMood !== aHasMood) return bHasMood - aHasMood;
     }
+    if (b.seedRankScore !== a.seedRankScore) return b.seedRankScore - a.seedRankScore;
     if (b.score !== a.score) return b.score - a.score;
     const aHasVid = a.videoId ? 1 : 0;
     const bHasVid = b.videoId ? 1 : 0;
@@ -995,11 +1313,119 @@ export function buildTasteProfile({
     topSeeds.push(cand);
   }
 
+  // 10. Build Most-Played Lists (Global & Active Mood, JSON-safe plain objects)
+  const mostPlayedEntries = [];
+  const mostPlayedMoodEntries = [];
+
+  for (const [sk, st] of songPlayStats.entries()) {
+    if (!st || st.totalPlays <= 0) continue;
+    const meta = songMeta.get(sk) || {};
+    const { topMood, moodShare } = resolveTopMoodFromMap(st.playsByMood);
+    const moodBreakdown = {};
+    for (const [m, entry] of st.playsByMood.entries()) {
+      if (m && m !== 'unspecified' && entry && entry.plays > 0) {
+        moodBreakdown[m] = entry.plays;
+      }
+    }
+
+    const baseRecord = {
+      videoId: meta.videoId || (sk.startsWith('id::') ? sk.slice(4) : ''),
+      songKey: sk,
+      title: meta.title || sk.split('::')[1] || sk,
+      artist:
+        meta.artist ||
+        artistDisplayNames.get(meta.canonicalArtist) ||
+        meta.canonicalArtist ||
+        '',
+      canonicalArtist: meta.canonicalArtist || '',
+      thumbnail: meta.thumbnail || '',
+      totalPlays: st.totalPlays,
+      totalPlayedMs: st.totalPlayedMs,
+      topMood,
+      moodShare,
+      moodBreakdown,
+      _lastPlayedAt: st.lastPlayedAt,
+    };
+
+    mostPlayedEntries.push(baseRecord);
+
+    if (activeMood !== 'unspecified') {
+      const activeMoodStats = st.playsByMood.get(activeMood);
+      if (activeMoodStats && activeMoodStats.plays > 0) {
+        mostPlayedMoodEntries.push({
+          videoId: baseRecord.videoId,
+          songKey: baseRecord.songKey,
+          title: baseRecord.title,
+          artist: baseRecord.artist,
+          canonicalArtist: baseRecord.canonicalArtist,
+          thumbnail: baseRecord.thumbnail,
+          playsInMood: activeMoodStats.plays,
+          totalPlays: baseRecord.totalPlays,
+          totalPlayedMs: baseRecord.totalPlayedMs,
+          topMood: baseRecord.topMood,
+          moodShare: baseRecord.moodShare,
+          _playedMsInMood: activeMoodStats.playedMs,
+          _lastPlayedAtInMood: activeMoodStats.lastPlayedAt,
+        });
+      }
+    }
+  }
+
+  mostPlayedEntries.sort((a, b) => {
+    if (b.totalPlays !== a.totalPlays) return b.totalPlays - a.totalPlays;
+    if (b.totalPlayedMs !== a.totalPlayedMs) return b.totalPlayedMs - a.totalPlayedMs;
+    if (b._lastPlayedAt !== a._lastPlayedAt) return b._lastPlayedAt - a._lastPlayedAt;
+    return a.songKey < b.songKey ? -1 : a.songKey > b.songKey ? 1 : 0;
+  });
+
+  const mostPlayedGlobal = mostPlayedEntries.slice(0, MAX_MOST_PLAYED).map((item) => ({
+    videoId: item.videoId,
+    songKey: item.songKey,
+    title: item.title,
+    artist: item.artist,
+    canonicalArtist: item.canonicalArtist,
+    thumbnail: item.thumbnail,
+    totalPlays: item.totalPlays,
+    totalPlayedMs: item.totalPlayedMs,
+    topMood: item.topMood,
+    moodShare: item.moodShare,
+    moodBreakdown: item.moodBreakdown,
+  }));
+
+  mostPlayedMoodEntries.sort((a, b) => {
+    if (b.playsInMood !== a.playsInMood) return b.playsInMood - a.playsInMood;
+    if (b._playedMsInMood !== a._playedMsInMood) {
+      return b._playedMsInMood - a._playedMsInMood;
+    }
+    if (b._lastPlayedAtInMood !== a._lastPlayedAtInMood) {
+      return b._lastPlayedAtInMood - a._lastPlayedAtInMood;
+    }
+    return a.songKey < b.songKey ? -1 : a.songKey > b.songKey ? 1 : 0;
+  });
+
+  const mostPlayedInActiveMood =
+    activeMood === 'unspecified'
+      ? []
+      : mostPlayedMoodEntries.slice(0, MAX_MOST_PLAYED).map((item) => ({
+          videoId: item.videoId,
+          songKey: item.songKey,
+          title: item.title,
+          artist: item.artist,
+          canonicalArtist: item.canonicalArtist,
+          thumbnail: item.thumbnail,
+          playsInMood: item.playsInMood,
+          totalPlays: item.totalPlays,
+          totalPlayedMs: item.totalPlayedMs,
+          topMood: item.topMood,
+          moodShare: item.moodShare,
+        }));
+
   const hasLikedBaseline =
     (Array.isArray(likedTracks) && likedTracks.length > 0) ||
     likedSongKeys.size > 0;
-  const hasPlaylistBaseline =
-    Array.isArray(playlistTracks) && playlistTracks.length > 0;
+  const hasPlaylistBaseline = allBaselinePlaylistTracks.some(
+    (t) => t && typeof t === 'object' && t.isGeneratedMix !== true
+  );
   const isColdStart =
     totalPlaySignals < 3 && !hasLikedBaseline && !hasPlaylistBaseline;
 
@@ -1016,6 +1442,12 @@ export function buildTasteProfile({
     scriptWeights,
     topSeeds,
     topArtists: slicedTopArtists,
+    mostPlayedGlobal,
+    mostPlayedInActiveMood,
+    activeMoodCentroid,
+    trackFeaturesBySongKey,
+    artistCentroids,
+    featureLibraryCount: trackFeaturesBySongKey.size,
     likedVideoIds,
     likedSongKeys,
     recentPlayedSongKeys: new Map(acc.recentPlayedSongKeys),

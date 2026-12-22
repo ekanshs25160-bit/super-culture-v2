@@ -18,6 +18,63 @@ import { useUiStore } from './useUiStore.js';
 import { recordLibraryFeedback } from '../recommendation/runtime.js';
 import { recommendationEngine } from '../recommendation/index.js';
 
+const GENERATED_MIX_META_KEY = 'superculture_generated_mix_meta_v1';
+
+function loadGeneratedMixMetaMap() {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(GENERATED_MIX_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveGeneratedMixMetaMap(map) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(GENERATED_MIX_META_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function markPlaylistAsGeneratedMix(playlistId, clusterId = '') {
+  if (!playlistId) return;
+  const map = loadGeneratedMixMetaMap();
+  map[playlistId] = {
+    isGeneratedMix: true,
+    generatedClusterId: typeof clusterId === 'string' ? clusterId : '',
+  };
+  saveGeneratedMixMetaMap(map);
+}
+
+function removeGeneratedMixMeta(playlistId) {
+  if (!playlistId) return;
+  const map = loadGeneratedMixMetaMap();
+  if (Object.prototype.hasOwnProperty.call(map, playlistId)) {
+    delete map[playlistId];
+    saveGeneratedMixMetaMap(map);
+  }
+}
+
+function applyGeneratedMixMeta(playlist) {
+  if (!playlist || typeof playlist !== 'object') return playlist;
+  if (playlist.isGeneratedMix === true) return playlist;
+  const map = loadGeneratedMixMetaMap();
+  const meta = map[playlist.id];
+  if (meta?.isGeneratedMix) {
+    return {
+      ...playlist,
+      isGeneratedMix: true,
+      generatedClusterId: meta.generatedClusterId || playlist.generatedClusterId || '',
+    };
+  }
+  return playlist;
+}
+
 export const useLibraryStore = create((set, get) => ({
   likedSongs: [],
   likedSongIds: new Set(),
@@ -65,20 +122,20 @@ export const useLibraryStore = create((set, get) => ({
       const mergedPlaylists = serverPlaylists.map((p) => {
         const localTracks = loadSavedTracks(p.id);
         const rawTracks = Array.isArray(p.tracks) && p.tracks.length > 0 ? p.tracks : localTracks;
-        return {
+        return applyGeneratedMixMeta({
           ...p,
           tracks: rawTracks.map((t, idx) =>
             normalizeTrack(t, {
               addedAt: t.addedAt !== undefined ? t.addedAt : (1000000 + idx),
             })
           ),
-        };
+        });
       });
 
       const currentList = get().playlists;
       for (const cur of currentList) {
         if (!mergedPlaylists.some((p) => p.id === cur.id)) {
-          mergedPlaylists.push(cur);
+          mergedPlaylists.push(applyGeneratedMixMeta(cur));
         }
       }
 
@@ -96,9 +153,9 @@ export const useLibraryStore = create((set, get) => ({
       recommendationEngine
         .syncLibrarySnapshot({
           likedTracks: nextLikedList,
-          playlistTracks: mergedPlaylists.flatMap((p) =>
-            Array.isArray(p?.tracks) ? p.tracks : []
-          ),
+          playlistTracks: mergedPlaylists
+            .filter((p) => !p?.isGeneratedMix)
+            .flatMap((p) => (Array.isArray(p?.tracks) ? p.tracks : [])),
         })
         .catch(() => {});
     } catch (err) {
@@ -176,8 +233,14 @@ export const useLibraryStore = create((set, get) => ({
     }
   },
 
-  createPlaylist: async (name, description = '') => {
+  createPlaylist: async (name, description = '', options = {}) => {
     if (!name?.trim()) return null;
+
+    const isGeneratedMix = Boolean(options?.isGeneratedMix);
+    const generatedClusterId =
+      typeof options?.generatedClusterId === 'string'
+        ? options.generatedClusterId
+        : '';
 
     const tempId = `temp-playlist-${Date.now()}`;
     const tempPlaylist = {
@@ -187,6 +250,7 @@ export const useLibraryStore = create((set, get) => ({
       coverUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=544&h=544&fit=crop',
       tracks: [],
       createdAt: new Date().toISOString(),
+      ...(isGeneratedMix ? { isGeneratedMix: true, generatedClusterId } : {}),
     };
 
     const prevPlaylists = [...get().playlists];
@@ -198,7 +262,11 @@ export const useLibraryStore = create((set, get) => ({
       const normalized = {
         ...serverPlaylist,
         tracks: Array.isArray(serverPlaylist.tracks) ? serverPlaylist.tracks : [],
+        ...(isGeneratedMix ? { isGeneratedMix: true, generatedClusterId } : {}),
       };
+      if (isGeneratedMix && normalized.id) {
+        markPlaylistAsGeneratedMix(normalized.id, generatedClusterId);
+      }
       set({
         playlists: [normalized, ...prevPlaylists],
       });
@@ -300,6 +368,7 @@ export const useLibraryStore = create((set, get) => ({
     } catch {
       // ignore
     }
+    removeGeneratedMixMeta(id);
 
     if (id.startsWith('temp-playlist-')) {
       return true;
@@ -334,10 +403,20 @@ export const useLibraryStore = create((set, get) => ({
     return created;
   },
 
-  createPlaylistWithMultipleTracks: async (name, tracks = []) => {
+  createPlaylistWithMultipleTracks: async (name, tracks = [], options = {}) => {
     if (!name?.trim()) return null;
-    const created = await get().createPlaylist(name.trim());
+    const created = await get().createPlaylist(
+      name.trim(),
+      options?.description || '',
+      options
+    );
     if (!created) return null;
+
+    const isGeneratedMix = Boolean(options?.isGeneratedMix || created.isGeneratedMix);
+    const generatedClusterId =
+      typeof options?.generatedClusterId === 'string'
+        ? options.generatedClusterId
+        : created.generatedClusterId || '';
 
     if (Array.isArray(tracks) && tracks.length > 0) {
       const baseTimestamp = Date.now();
@@ -356,6 +435,7 @@ export const useLibraryStore = create((set, get) => ({
               ...p,
               coverUrl: firstCover || p.coverUrl,
               tracks: normalizedList,
+              ...(isGeneratedMix ? { isGeneratedMix: true, generatedClusterId } : {}),
             }
           : p
       );
@@ -378,9 +458,21 @@ export const useLibraryStore = create((set, get) => ({
         ...created,
         coverUrl: firstCover || created.coverUrl,
         tracks: normalizedList,
+        ...(isGeneratedMix ? { isGeneratedMix: true, generatedClusterId } : {}),
       };
     }
     return created;
+  },
+
+  saveGeneratedMixAsPlaylist: async ({ name, tracks = [], clusterId = '' } = {}) => {
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanName) return null;
+    const safeClusterId = typeof clusterId === 'string' ? clusterId : '';
+    return get().createPlaylistWithMultipleTracks(cleanName, tracks, {
+      description: 'Saved from Recommendations · excluded from baseline playlist weighting',
+      isGeneratedMix: true,
+      generatedClusterId: safeClusterId,
+    });
   },
 
   downloadTrack: async (track) => {

@@ -32,6 +32,7 @@ export default function RecommendationShelf({
   title: explicitTitle = '',
   subtitle = '',
   isPrimary = false,
+  singleColumn = false,
   items = [],
   effectiveMood = 'unspecified',
   profileSummary = null,
@@ -214,7 +215,7 @@ export default function RecommendationShelf({
       </div>
 
       {/* Shelf Items Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+      <div className={singleColumn ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-1 md:grid-cols-2 gap-2'}>
         {playableItems.map((playable, idx) => {
           const rawItem = items[idx] || playable;
           const identity = buildSongKey(rawItem);

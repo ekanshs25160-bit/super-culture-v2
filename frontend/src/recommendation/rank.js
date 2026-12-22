@@ -14,11 +14,19 @@ import {
 
 import { resolveDurationMs } from './events.js';
 import { getLocalDateKey } from './moodState.js';
+import {
+  normalizeFeatureVector,
+  computeFeatureSimilarity,
+  computeGenreMoodOverlap,
+} from './features.js';
 
 export const SEED_SCORE_CAP = 3.0;
 export const ARTIST_AFFINITY_WEIGHT = 0.35;
 export const TAG_AFFINITY_WEIGHT = 0.25;
 export const SCRIPT_BALANCE_WEIGHT = 0.08;
+export const FEATURE_MOOD_MAX_BOOST = 0.45;
+export const FEATURE_MOOD_MAX_PENALTY = -0.25;
+export const ARTIST_FEATURE_FALLBACK_WEIGHT = 0.7;
 export const RECENCY_PRIMARY_WINDOW_MS = 7 * 86_400_000;
 export const RECENCY_MIN_BACKFILL_MS = 24 * 3_600_000;
 export const RECENCY_BACKFILL_PENALTY = -0.5;
@@ -177,18 +185,27 @@ function buildProvenanceEntry(raw, profile) {
     seedScore = 0.5;
   }
 
-  // Match seed reasonHint from profile.topSeeds if available
-  let reasonHint = typeof raw.reasonHint === 'string' ? raw.reasonHint : '';
-  if (!reasonHint && Array.isArray(profile?.topSeeds)) {
-    const matchedSeed = profile.topSeeds.find(
-      (s) =>
-        (rawSeedKey && s.songKey === rawSeedKey) ||
-        (seedVideoId && s.videoId === seedVideoId)
-    );
-    if (matchedSeed?.reasonHint) {
-      reasonHint = matchedSeed.reasonHint;
-    }
-  }
+  // Match seed metadata (reasonHint, playsInMood, totalPlays) from profile.topSeeds if available
+  const matchedSeed = Array.isArray(profile?.topSeeds)
+    ? profile.topSeeds.find(
+        (s) =>
+          (rawSeedKey && s.songKey === rawSeedKey) ||
+          (seedVideoId && s.videoId === seedVideoId)
+      )
+    : null;
+
+  const reasonHint =
+    typeof raw.reasonHint === 'string' && raw.reasonHint
+      ? raw.reasonHint
+      : matchedSeed?.reasonHint || '';
+
+  const seedPlaysInMood = Number.isFinite(Number(raw.seedPlaysInMood)) && Number(raw.seedPlaysInMood) > 0
+    ? Number(raw.seedPlaysInMood)
+    : Number(matchedSeed?.playsInMood) || 0;
+
+  const seedTotalPlays = Number.isFinite(Number(raw.seedTotalPlays)) && Number(raw.seedTotalPlays) > 0
+    ? Number(raw.seedTotalPlays)
+    : Number(matchedSeed?.totalPlays) || 0;
 
   return {
     source,
@@ -197,6 +214,8 @@ function buildProvenanceEntry(raw, profile) {
     seedTitle,
     seedArtist,
     seedScore,
+    seedPlaysInMood,
+    seedTotalPlays,
     rankInSeed,
     reasonHint,
   };
@@ -355,6 +374,12 @@ function summarizeSeedGroups(provenance) {
       if (p.seedScore > existing.seedScore) {
         existing.seedScore = p.seedScore;
       }
+      if ((p.seedPlaysInMood || 0) > (existing.seedPlaysInMood || 0)) {
+        existing.seedPlaysInMood = p.seedPlaysInMood;
+      }
+      if ((p.seedTotalPlays || 0) > (existing.seedTotalPlays || 0)) {
+        existing.seedTotalPlays = p.seedTotalPlays;
+      }
       if (!existing.seedTitle && p.seedTitle) {
         existing.seedTitle = p.seedTitle;
       }
@@ -409,10 +434,33 @@ export function formatReason(candidate, profile = null) {
     profile?.activeMood && profile.activeMood !== 'unspecified'
       ? profile.activeMood
       : null;
+  const moodLabelCap = activeMood
+    ? `${activeMood.charAt(0).toUpperCase()}${activeMood.slice(1)}`
+    : '';
   const hasStrongMoodBlend = Boolean(activeMood && (profile?.alpha ?? 0) > 0.25);
+
+  const formatMatchedGenre = (raw) => {
+    if (!raw || typeof raw !== 'string') return '';
+    return raw
+      .split(/\s+/)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+  };
+  const matchedGenreLabel = formatMatchedGenre(candidate.matchedGenre);
+  const hasStrongAcousticMatch = Boolean(
+    activeMood &&
+      (candidate.featureMoodBoost || 0) >= 0.18 &&
+      !candidate.isExploration
+  );
 
   // 1. Multi-seed convergence hit
   if (namedSeeds.length >= 2 && primaryNamed?.seedTitle) {
+    if (activeMood && (primaryNamed.seedPlaysInMood || 0) >= 3) {
+      return `Because you play ${primaryNamed.seedTitle} most in ${moodLabelCap} mood + ${extraCount} more`;
+    }
+    if (!activeMood && (primaryNamed.seedTotalPlays || 0) >= 4) {
+      return `Because ${primaryNamed.seedTitle} is one of your most played + ${extraCount} more`;
+    }
     if (hasStrongMoodBlend) {
       return `For your ${activeMood} mood · from ${primaryNamed.seedTitle} + ${extraCount} more`;
     }
@@ -432,6 +480,13 @@ export function formatReason(candidate, profile = null) {
       return `Fresh pick for your ${activeMood} mood`;
     }
     return 'Fresh pick for your taste';
+  }
+
+  // 3. Strong acoustic/genre match when primary seed doesn't already dominate via >=3 mood plays
+  if (hasStrongAcousticMatch && (primaryNamed?.seedPlaysInMood || 0) < 3) {
+    return matchedGenreLabel
+      ? `Matches your ${moodLabelCap} sound (${matchedGenreLabel})`
+      : `Matches your ${moodLabelCap} sound`;
   }
 
   // 3. Cold-start / sparse-history favorites radio
@@ -456,6 +511,12 @@ export function formatReason(candidate, profile = null) {
 
   // 6. Single-seed match
   if (primaryNamed?.seedTitle) {
+    if (activeMood && (primaryNamed.seedPlaysInMood || 0) >= 3) {
+      return `Because you play ${primaryNamed.seedTitle} most in ${moodLabelCap} mood`;
+    }
+    if (!activeMood && (primaryNamed.seedTotalPlays || 0) >= 4) {
+      return `Because ${primaryNamed.seedTitle} is one of your most played`;
+    }
     if (hasStrongMoodBlend) {
       return `For your ${activeMood} mood · because you liked ${primaryNamed.seedTitle}`;
     }
@@ -594,8 +655,89 @@ export function rankCandidates({
     const scriptBoost = SCRIPT_BALANCE_WEIGHT * (scriptWeights[c.scriptBucket] ?? 0);
     const recencyPenalty = isBackfillRecent ? RECENCY_BACKFILL_PENALTY : 0;
 
+    // Acoustic feature & genre mood boost (exact songKey first, artist centroid fallback at 0.7x)
+    let featureMoodBoost = 0;
+    let acousticFit = null;
+    let matchedGenre = '';
+    let usedArtistFeatureFallback = false;
+
+    const activeMoodSlug =
+      profile?.activeMood && profile.activeMood !== 'unspecified'
+        ? profile.activeMood
+        : null;
+    const centroid = profile?.activeMoodCentroid || null;
+
+    if (activeMoodSlug && centroid?.targetVector) {
+      const exactFeature =
+        profile?.trackFeaturesBySongKey instanceof Map
+          ? profile.trackFeaturesBySongKey.get(c.songKey)
+          : null;
+      const artistFeature =
+        !exactFeature && profile?.artistCentroids instanceof Map
+          ? profile.artistCentroids.get(c.canonicalArtist)
+          : null;
+      const featureSource = exactFeature || artistFeature;
+
+      if (featureSource) {
+        usedArtistFeatureFallback = !exactFeature && Boolean(artistFeature);
+        const confidence = usedArtistFeatureFallback
+          ? ARTIST_FEATURE_FALLBACK_WEIGHT
+          : 1.0;
+        const candVec = normalizeFeatureVector(
+          featureSource.vector || featureSource
+        );
+        const candGenres = Array.isArray(featureSource.genres)
+          ? featureSource.genres
+          : [];
+
+        acousticFit = computeFeatureSimilarity(candVec, centroid.targetVector);
+
+        let genreOverlap = 0;
+        const topGenres = Array.isArray(centroid.topGenres)
+          ? centroid.topGenres
+          : [];
+        if (candGenres.length > 0 && topGenres.length > 0) {
+          const topSet = new Set(topGenres.map((g) => String(g).toLowerCase()));
+          const hits = candGenres.filter((g) => topSet.has(String(g).toLowerCase()));
+          if (hits.length > 0) {
+            matchedGenre = hits[0];
+            genreOverlap = Math.min(1, hits.length / Math.min(2, topSet.size));
+          }
+        }
+        if (genreOverlap === 0 && candGenres.length > 0) {
+          const hintOverlap = computeGenreMoodOverlap(
+            candGenres,
+            activeMoodSlug,
+            candVec
+          );
+          if (hintOverlap !== null && hintOverlap > 0) {
+            genreOverlap = hintOverlap;
+            matchedGenre = candGenres[0];
+          }
+        }
+
+        if (acousticFit !== null || genreOverlap > 0) {
+          // L1 similarity across [0, 1] audio features averages ~0.65–0.72 even for mismatched pairs,
+          // so center at 0.72 to reward genuine matches (up to +0.45) and gently penalize mismatches (down to -0.25).
+          const acousticDelta =
+            acousticFit !== null ? (acousticFit - 0.72) * 1.4 : 0;
+          const genreDelta = 0.15 * genreOverlap;
+          const rawBoost = (acousticDelta + genreDelta) * confidence;
+          featureMoodBoost = Math.max(
+            FEATURE_MOOD_MAX_PENALTY,
+            Math.min(FEATURE_MOOD_MAX_BOOST, rawBoost)
+          );
+        }
+      }
+    }
+
     const finalScore =
-      seedScore + artistBoost + tagBoost + scriptBoost + recencyPenalty;
+      seedScore +
+      artistBoost +
+      tagBoost +
+      scriptBoost +
+      featureMoodBoost +
+      recencyPenalty;
 
     const isPureTopArtistSearchHit =
       distinctSeeds.length > 0 &&
@@ -618,6 +760,10 @@ export function rankCandidates({
       artistBoost,
       tagBoost,
       scriptBoost,
+      featureMoodBoost,
+      acousticFit,
+      matchedGenre,
+      usedArtistFeatureFallback,
       recencyPenalty,
       finalScore,
       score: finalScore,

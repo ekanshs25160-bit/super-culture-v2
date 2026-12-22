@@ -238,9 +238,9 @@ function splitArtistCollaborations(rawSegment) {
   );
 
   // Split remaining text on collaboration delimiters:
-  // feat., ft., featuring, &, comma, " x ", " × ", " with "
+  // feat., ft., featuring, &, comma, semicolon (Exportify), " x ", " × ", " with "
   const collabSplitRegex =
-    /\s+(?:feat\.?|ft\.?|featuring|with|x|×)\s+|\s*&\s*|\s*,\s*/iu;
+    /\s+(?:feat\.?|ft\.?|featuring|with|x|×)\s+|\s*&\s*|\s*[,;]\s*/iu;
 
   const mainParts = text
     .split(collabSplitRegex)
@@ -626,6 +626,55 @@ export function buildSongKey(track) {
     featuredArtists,
     scriptBucket,
   };
+}
+
+/**
+ * Builds a relaxed deduplication key (`primaryArtist::coreTitle`) for matching Exportify CSV
+ * rows (e.g. `"Bandzo3rd;Seedhe Maut;K28"` / `"Ya Hit (feat. Drake, Travis Scott & Loe Shimmy)"`)
+ * against YouTube/library tracks (e.g. `"Bandzo3rd, Seedhe Maut & K28"` / `"Ya Hit"`).
+ * Unicode-safe: preserves Devanagari, Punjabi, Tamil, and other non-Latin scripts.
+ *
+ * @param {object} track
+ * @returns {string}
+ */
+export function buildRelaxedSongKey(track) {
+  const safeTrack = track && typeof track === 'object' ? track : {};
+  const rawTitle = safeTrack.title ?? safeTrack.name ?? '';
+  const rawArtist = resolveRawArtistInput(safeTrack);
+
+  const { canonicalArtist } = normalizeArtist(rawArtist);
+  let { canonicalTitle } = normalizeTitle(
+    typeof rawTitle === 'string' ? rawTitle : ''
+  );
+
+  if (canonicalTitle) {
+    // Strip remaining bracketed/parenthesized remix, edit, remaster, live, version tags
+    canonicalTitle = canonicalTitle
+      .replace(
+        /[([{][^)\]}]*(?:remix|rework|edit|remaster(?:ed)?|version|acoustic|instrumental|unplugged|live|slowed|reverb|sped\s*up|mono|stereo|deluxe|bonus|explicit|clean|demo|mix)[^)\]}]*[)\]}]/giu,
+        ' '
+      )
+      .replace(
+        /\s*[-–—]\s*(?:(?:19|20)\d{2}\s+)?(?:remaster(?:ed)?|remix|radio\s+edit|edit|acoustic|instrumental|unplugged|live(?:\s+at|\s+from)?.*|version.*|bonus\s+track.*|deluxe.*|explicit|clean|single\s+version|album\s+version)$/giu,
+        ''
+      )
+      // Collapse punctuation to spaces while keeping Unicode letters, combining marks (matras), and numbers
+      .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ')
+      .replace(/\s+/gu, ' ')
+      .trim();
+  }
+
+  const relaxedArtist = canonicalArtist
+    ? canonicalArtist
+        .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ')
+        .replace(/\s+/gu, ' ')
+        .trim()
+    : '';
+
+  if (!relaxedArtist || !canonicalTitle) {
+    return '';
+  }
+  return `${relaxedArtist}::${canonicalTitle}`;
 }
 
 /**

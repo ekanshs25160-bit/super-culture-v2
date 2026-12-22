@@ -20,6 +20,7 @@ export const useUiStore = create((set, get) => ({
   addToPlaylistTrack: null,
   isMobileMenuOpen: false,
   isCsvImportOpen: false,
+  featuresVersion: 0,
 
   // Mood TTL state hydrated from recommendation runtime
   moodState: createMoodState('unspecified'),
@@ -116,6 +117,8 @@ export const useUiStore = create((set, get) => ({
 
   openCsvImport: () => set({ isCsvImportOpen: true }),
   closeCsvImport: () => set({ isCsvImportOpen: false }),
+  bumpFeaturesVersion: () =>
+    set((state) => ({ featuresVersion: (state.featuresVersion || 0) + 1 })),
 
   setNotificationsOpen: (open) => set({ isNotificationsOpen: open }),
   setSettingsOpen: (open) => set({ isSettingsOpen: open }),

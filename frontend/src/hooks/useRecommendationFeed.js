@@ -51,6 +51,7 @@ export function useRecommendationFeed({
   storage = null,
 } = {}) {
   const moodState = useUiStore((s) => s.moodState);
+  const featuresVersion = useUiStore((s) => s.featuresVersion);
   const likedSongs = useLibraryStore((s) => s.likedSongs);
   const playlists = useLibraryStore((s) => s.playlists);
 
@@ -60,6 +61,11 @@ export function useRecommendationFeed({
   const [visibleMadeForYou, setVisibleMadeForYou] = useState([]);
   const [reservePool, setReservePool] = useState([]);
   const [becauseYouLiked, setBecauseYouLiked] = useState([]);
+  const [clusterMixes, setClusterMixes] = useState([]);
+  const [mixDiagnostics, setMixDiagnostics] = useState(null);
+  const [mixesLoading, setMixesLoading] = useState(false);
+  const [extendingMixId, setExtendingMixId] = useState(null);
+  const [budgetExhausted, setBudgetExhausted] = useState(false);
   const [upvotedKeys, setUpvotedKeys] = useState(() => new Set());
   const [profileSummary, setProfileSummary] = useState(null);
   const [diagnostics, setDiagnostics] = useState(null);
@@ -74,7 +80,9 @@ export function useRecommendationFeed({
 
   const playlistTracks = useMemo(() => {
     if (!Array.isArray(playlists)) return [];
-    return playlists.flatMap((p) => (Array.isArray(p?.tracks) ? p.tracks : []));
+    return playlists
+      .filter((p) => !p?.isGeneratedMix)
+      .flatMap((p) => (Array.isArray(p?.tracks) ? p.tracks : []));
   }, [playlists]);
 
   const [impressionTracker] = useState(() =>
@@ -118,15 +126,15 @@ export function useRecommendationFeed({
       }
       setError(null);
 
+      const isOffline =
+        typeof navigator !== 'undefined' && navigator.onLine === false;
+
       try {
         const activeStorage = storage || getRecStorage();
         const savedSeeds = await activeStorage
           .getMeta('seedArtists', [])
           .catch(() => []);
         setSeedArtistsState(Array.isArray(savedSeeds) ? savedSeeds : []);
-
-        const isOffline =
-          typeof navigator !== 'undefined' && navigator.onLine === false;
 
         const res = await engine.getRecommendations({
           activeMood: effectiveMood,
@@ -158,6 +166,29 @@ export function useRecommendationFeed({
         setLoading(false);
         setIsRefreshing(false);
       }
+
+      if (typeof engine.getClusterMixes === 'function') {
+        setMixesLoading(true);
+        try {
+          const mixRes = await engine.getClusterMixes({
+            activeMood: effectiveMood,
+            activeTimeBucket: getTimeBucket(Date.now()),
+            feedEpoch: epoch,
+            tracksPerMix: 40,
+            forceRefresh,
+            isOffline,
+          });
+          setClusterMixes(
+            Array.isArray(mixRes?.clusterMixes) ? mixRes.clusterMixes : []
+          );
+          setMixDiagnostics(mixRes?.diagnostics || null);
+          setBudgetExhausted(Boolean(mixRes?.budgetExhausted));
+        } catch {
+          // Keep existing mixes cleanly if cluster refresh fails
+        } finally {
+          setMixesLoading(false);
+        }
+      }
     },
     [effectiveMood, engine, likedSongs, storage]
   );
@@ -178,7 +209,7 @@ export function useRecommendationFeed({
     return () => {
       cancelled = true;
     };
-  }, [feedEpoch, effectiveMood, likedSongs.length, playlists.length, fetchRecommendations]);
+  }, [feedEpoch, effectiveMood, featuresVersion, likedSongs.length, playlists.length, fetchRecommendations]);
 
   // Listen for cross-screen Settings / modal invalidation events
   useEffect(() => {
@@ -239,6 +270,42 @@ export function useRecommendationFeed({
       setBecauseYouLiked(next.becauseYouLiked);
       setUpvotedKeys(next.upvotedKeys);
 
+      // Keep open/loaded cluster mixes consistent with explicit negative feedback
+      if (
+        action === 'thumbs_down' ||
+        action === 'wrong_mood' ||
+        action === 'hide_track' ||
+        action === 'hide_artist'
+      ) {
+        const targetVid = String(track.videoId || track.id || '').trim();
+        const targetKey = String(track.songKey || '').trim();
+        const targetArtist = String(track.canonicalArtist || '').trim().toLowerCase();
+        setClusterMixes((prevMixes) =>
+          prevMixes.map((mix) => {
+            const filteredItems = (Array.isArray(mix?.items) ? mix.items : []).filter(
+              (item) => {
+                if (!item) return false;
+                if (action === 'hide_artist' && targetArtist) {
+                  return String(item.canonicalArtist || '').trim().toLowerCase() !== targetArtist;
+                }
+                if (targetVid && String(item.videoId || item.id || '') === targetVid) {
+                  return false;
+                }
+                if (targetKey && String(item.songKey || '') === targetKey) {
+                  return false;
+                }
+                return true;
+              }
+            );
+            return {
+              ...mix,
+              items: filteredItems,
+              trackCount: filteredItems.length,
+            };
+          })
+        );
+      }
+
       try {
         await recordLibraryFeedback({
           track,
@@ -250,6 +317,85 @@ export function useRecommendationFeed({
       }
     },
     [visibleMadeForYou, reservePool, becauseYouLiked, upvotedKeys]
+  );
+
+  const extendMix = useCallback(
+    async (mixId, count = 15) => {
+      if (!mixId || typeof engine.extendClusterMix !== 'function') {
+        return { addedCount: 0, budgetExhausted: false };
+      }
+      const targetMix = clusterMixes.find((m) => m.id === mixId);
+      if (!targetMix) {
+        return { addedCount: 0, budgetExhausted };
+      }
+
+      setExtendingMixId(mixId);
+      try {
+        const isOffline =
+          typeof navigator !== 'undefined' && navigator.onLine === false;
+        const res = await engine.extendClusterMix({
+          mix: targetMix,
+          count,
+          activeMood: effectiveMood,
+          isOffline,
+        });
+
+        const addedTracks = Array.isArray(res?.tracks) ? res.tracks : [];
+        const newExpandedKeys = Array.isArray(res?.expandedSeedSongKeys)
+          ? res.expandedSeedSongKeys
+          : [];
+
+        setBudgetExhausted(Boolean(res?.budgetExhausted));
+        if (res?.diagnostics) {
+          setMixDiagnostics(res.diagnostics);
+        }
+
+        if (addedTracks.length > 0 || newExpandedKeys.length > 0) {
+          setClusterMixes((prev) =>
+            prev.map((m) => {
+              if (m.id !== mixId) return m;
+              const existingItems = Array.isArray(m.items) ? m.items : [];
+              const seenVids = new Set(
+                existingItems.map((it) => String(it?.videoId || '')).filter(Boolean)
+              );
+              const seenKeys = new Set(
+                existingItems.map((it) => String(it?.songKey || '')).filter(Boolean)
+              );
+              const merged = [...existingItems];
+              for (const t of addedTracks) {
+                const vid = String(t?.videoId || '');
+                const sk = String(t?.songKey || '');
+                if ((vid && seenVids.has(vid)) || (sk && seenKeys.has(sk))) continue;
+                if (vid) seenVids.add(vid);
+                if (sk) seenKeys.add(sk);
+                merged.push(t);
+              }
+              return {
+                ...m,
+                items: merged,
+                trackCount: merged.length,
+                expandedSeedSongKeys: Array.from(
+                  new Set([
+                    ...(Array.isArray(m.expandedSeedSongKeys)
+                      ? m.expandedSeedSongKeys
+                      : []),
+                    ...newExpandedKeys,
+                  ])
+                ),
+              };
+            })
+          );
+        }
+
+        return {
+          addedCount: addedTracks.length,
+          budgetExhausted: Boolean(res?.budgetExhausted),
+        };
+      } finally {
+        setExtendingMixId(null);
+      }
+    },
+    [clusterMixes, budgetExhausted, effectiveMood, engine]
   );
 
   const saveSeedArtists = useCallback(
@@ -271,6 +417,11 @@ export function useRecommendationFeed({
     visibleMadeForYou,
     reservePool,
     becauseYouLiked,
+    clusterMixes,
+    mixDiagnostics,
+    mixesLoading,
+    extendingMixId,
+    budgetExhausted,
     upvotedKeys,
     profileSummary,
     diagnostics,
@@ -279,6 +430,7 @@ export function useRecommendationFeed({
     isRefreshing,
     error,
     refreshFeed,
+    extendMix,
     logShelfImpression,
     submitFeedback,
     saveSeedArtists,

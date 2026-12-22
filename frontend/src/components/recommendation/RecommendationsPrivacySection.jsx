@@ -7,12 +7,17 @@ import { useUiStore } from '../../store/useUiStore';
 import { recommendationEngine } from '../../recommendation/index.js';
 import { getRecStorage, syncRuntimeAbDayToggle } from '../../recommendation/runtime.js';
 import {
+  MOOD_DISPLAY_META,
   buildRecOverviewStats,
   serializeExportPayload,
   parseAndImportRecBackup,
 } from '../../recommendation/uiHelpers.js';
 import { notifyRecommendationFeedRefresh } from '../../hooks/useRecommendationFeed.js';
+import { parseCsvPlaylist } from '../../utils/csvPlaylistParser.js';
 import { SeedArtistsPickerModal } from './ColdStartCard.jsx';
+
+const ANDROID_SAFE_CSV_ACCEPT =
+  '.csv,text/csv,text/comma-separated-values,application/vnd.ms-excel,text/plain';
 
 function Toggle({ checked, onChange, label, helper, id }) {
   return (
@@ -76,6 +81,7 @@ export default function RecommendationsPrivacySection() {
   const moodSlug = useUiStore((s) => s.moodState?.mood);
 
   const [stats, setStats] = useState(null);
+  const [topPlayedByMood, setTopPlayedByMood] = useState([]);
   const [seedArtists, setSeedArtists] = useState([]);
   const [moodTagLookupEnabled, setMoodTagLookupEnabled] = useState(false);
   const [abDayToggleEnabled, setAbDayToggleEnabled] = useState(true);
@@ -83,11 +89,13 @@ export default function RecommendationsPrivacySection() {
   const [isClearOpen, setIsClearOpen] = useState(false);
   const [evalState, setEvalState] = useState({ running: false, result: null, error: '' });
   const [status, setStatus] = useState('');
+  const [featureLibraryCount, setFeatureLibraryCount] = useState(0);
   const fileInputRef = useRef(null);
+  const csvInputRef = useRef(null);
 
-  const playlistTracks = (Array.isArray(playlists) ? playlists : []).flatMap((p) =>
-    Array.isArray(p?.tracks) ? p.tracks : []
-  );
+  const playlistTracks = (Array.isArray(playlists) ? playlists : [])
+    .filter((p) => !p?.isGeneratedMix)
+    .flatMap((p) => (Array.isArray(p?.tracks) ? p.tracks : []));
 
   const loadStats = useCallback(async () => {
     try {
@@ -110,6 +118,14 @@ export default function RecommendationsPrivacySection() {
       setMoodTagLookupEnabled(Boolean(tagFlag));
       setAbDayToggleEnabled(typeof abFlag === 'boolean' ? abFlag : true);
       setSeedArtists(Array.isArray(seeds) ? seeds : []);
+      setFeatureLibraryCount(
+        Number(storageStats?.trackFeaturesCount ?? profileSummary?.featureLibraryCount) || 0
+      );
+      setTopPlayedByMood(
+        Array.isArray(profileSummary?.mostPlayedGlobal)
+          ? profileSummary.mostPlayedGlobal.slice(0, 5)
+          : []
+      );
       setStats(
         buildRecOverviewStats({
           storageStats,
@@ -207,15 +223,52 @@ export default function RecommendationsPrivacySection() {
     }
   };
 
+  const handleImportCsvMetadata = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    try {
+      let totalUpserted = 0;
+      let latestLibraryCount = featureLibraryCount;
+      for (const file of files) {
+        const text = await file.text();
+        const { tracks } = parseCsvPlaylist(text);
+        if (tracks.length === 0) continue;
+        const playlistName = file.name.replace(/\.[^/.]+$/, '').trim();
+        const res = await recommendationEngine.ingestCsvMetadata(tracks, { playlistName });
+        totalUpserted += res?.upserted || 0;
+        if (typeof res?.featureLibraryCount === 'number') {
+          latestLibraryCount = res.featureLibraryCount;
+        }
+      }
+      setFeatureLibraryCount(latestLibraryCount);
+      const uniqueCount =
+        latestLibraryCount > 0 ? latestLibraryCount : totalUpserted;
+      setStatus(
+        `Indexed ${uniqueCount} unique track${uniqueCount === 1 ? '' : 's'} from ${files.length} CSV file${files.length === 1 ? '' : 's'} (no playlists duplicated)`
+      );
+      showToast?.(
+        `Indexed ${uniqueCount} track${uniqueCount === 1 ? '' : 's'} from ${files.length} CSV file${files.length === 1 ? '' : 's'}`
+      );
+      useUiStore.getState().bumpFeaturesVersion();
+      notifyRecommendationFeedRefresh();
+      loadStats();
+    } catch (err) {
+      setStatus(`CSV metadata import failed: ${err?.message || err}`);
+    }
+  };
+
   const handleClear = async (keepPreferences) => {
     setIsClearOpen(false);
     try {
       await recommendationEngine.clearAllHistory({ keepPreferences });
       if (!keepPreferences) {
         setAutoplayRecsEnabled?.(true);
+        setFeatureLibraryCount(0);
         useUiStore.getState().clearMood();
       }
       setEvalState({ running: false, result: null, error: '' });
+      setTopPlayedByMood([]);
       setStatus(keepPreferences ? 'History cleared (preferences kept).' : 'Everything cleared.');
       notifyRecommendationFeedRefresh();
       loadStats();
@@ -256,6 +309,7 @@ export default function RecommendationsPrivacySection() {
           <span className="text-[#8A8A8E]">Events: <b className="text-[#F4F4F2] font-mono">{stats?.totalEvents ?? 0}</b></span>
           <span className="text-[#8A8A8E]">Feed mode: <b className="text-[#22c55e]">{stats?.feedModeLabel || 'Mood Blended'}</b></span>
           <span className="text-[#8A8A8E]">Mood confidence: <b className="text-[#F4F4F2] font-mono">{stats?.alphaPct ?? 0}%</b></span>
+          <span className="text-[#8A8A8E]">Acoustic Metadata Indexed: <b className="text-[#F4F4F2] font-mono">{featureLibraryCount} {featureLibraryCount === 1 ? 'track' : 'tracks'}</b></span>
           <span className="text-[#8A8A8E] truncate">
             Last compaction: <b className="text-[#F4F4F2] font-mono">{stats?.lastCompactionAt ? new Date(stats.lastCompactionAt).toLocaleString() : 'never'}</b>
           </span>
@@ -267,6 +321,41 @@ export default function RecommendationsPrivacySection() {
                 {b.emoji} {b.label}: {b.count}
               </span>
             ))}
+          </div>
+        )}
+        {topPlayedByMood.length > 0 && (
+          <div className="mt-3 pt-2.5 border-t border-white/10">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A8A8E] mb-1.5">
+              Top Played by Mood
+            </p>
+            <ul className="space-y-1">
+              {topPlayedByMood.map((item, idx) => {
+                const slug = item.topMood && item.topMood !== 'unspecified' ? item.topMood : null;
+                const meta = slug ? MOOD_DISPLAY_META[slug] : null;
+                const moodLabel =
+                  meta?.label ||
+                  (slug ? `${slug.charAt(0).toUpperCase()}${slug.slice(1)}` : '');
+                return (
+                  <li
+                    key={`${item.songKey || item.videoId}-${idx}`}
+                    className="flex items-center justify-between gap-2 text-xs min-w-0"
+                  >
+                    <span className="flex-1 min-w-0 truncate text-[#F4F4F2]">
+                      {item.title}
+                      <span className="text-[#8A8A8E]">
+                        {' '}— {item.totalPlays} {item.totalPlays === 1 ? 'play' : 'plays'}
+                      </span>
+                    </span>
+                    {slug && (
+                      <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#22c55e]/15 border border-[#22c55e]/30 text-[10px] font-medium text-[#22c55e]">
+                        {meta?.emoji ? `${meta.emoji} ` : ''}
+                        {moodLabel}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
       </div>
@@ -306,6 +395,19 @@ export default function RecommendationsPrivacySection() {
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Export listening data (.json)</span>
         </button>
+        <button type="button" onClick={() => csvInputRef.current?.click()} className={btn}>
+          <Upload className="w-3.5 h-3.5 text-[#22c55e]" aria-hidden="true" />
+          <span>Import Exportify CSV Metadata</span>
+        </button>
+        <input
+          ref={csvInputRef}
+          type="file"
+          accept={ANDROID_SAFE_CSV_ACCEPT}
+          multiple
+          onChange={handleImportCsvMetadata}
+          className="hidden"
+          aria-label="Import Exportify CSV metadata files"
+        />
         <button type="button" onClick={() => fileInputRef.current?.click()} className={btn}>
           <Upload className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Import listening data (.json)</span>

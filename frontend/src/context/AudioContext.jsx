@@ -240,7 +240,9 @@ export const AudioProvider = ({ children }) => {
 
         const libState = useLibraryStore.getState();
         const playlistTracks = Array.isArray(libState.playlists)
-          ? libState.playlists.flatMap((p) => (Array.isArray(p?.tracks) ? p.tracks : []))
+          ? libState.playlists
+              .filter((p) => !p?.isGeneratedMix)
+              .flatMap((p) => (Array.isArray(p?.tracks) ? p.tracks : []))
           : [];
         return recommendationEngine.initEngine({
           likedTracks: Array.isArray(libState.likedSongs) ? libState.likedSongs : [],
