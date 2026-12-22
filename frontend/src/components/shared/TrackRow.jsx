@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Play, Pause, Heart, Plus, Trash2, ArrowDown, Check, Loader2 } from 'lucide-react';
+import { Play, Pause, Heart, Plus, Trash2, ArrowDown, Check, Loader2, Sparkles } from 'lucide-react';
 import { useAudio } from '../../hooks/useAudio';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUiStore } from '../../store/useUiStore';
@@ -25,6 +25,8 @@ export default function TrackRow({
   showAdd = true,
   showDownload = true,
   showRemove = false,
+  onSimilarVibe,
+  isSimilarActive = false,
 }) {
   const navigate = useNavigate();
   const { playTrack, currentTrack, isPlaying, togglePlay, showToast, unlock } = useAudio();
@@ -275,6 +277,24 @@ export default function TrackRow({
               ) : (
                 <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
               )}
+            </button>
+          )}
+
+          {onSimilarVibe && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onSimilarVibe(track);
+              }}
+              aria-label={`Find songs with a similar vibe to ${track.title}`}
+              title="Similar vibe"
+              className={`shrink-0 min-w-[36px] min-h-[36px] rounded-full flex items-center justify-center transition cursor-pointer ${
+                isSimilarActive
+                  ? 'text-[#1ED760] bg-[#1ED760]/15 border border-[#1ED760]/35 shadow-sm'
+                  : 'text-[#8A8A8E] hover:text-[#1ED760] hover:bg-white/10 opacity-85 sm:opacity-0 group-hover:opacity-100 focus:opacity-100'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}
 

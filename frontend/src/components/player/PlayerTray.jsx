@@ -1,14 +1,17 @@
 import React from 'react';
-import { Volume2, Shuffle, Repeat, Plus } from 'lucide-react';
+import { Volume2, Shuffle, Repeat, Plus, Sparkles, Loader2 } from 'lucide-react';
 
 export default function PlayerTray({
   isOpen,
   trayRef,
   isShuffle,
+  isMagicShuffle = false,
+  isMagicShuffleLoading = false,
   isRepeat,
   repeatMode = 'off',
   volumePct,
   onToggleShuffle,
+  onToggleMagicShuffle,
   onToggleRepeat,
   onVolumeClick,
   onAddToPlaylist,
@@ -38,6 +41,23 @@ export default function PlayerTray({
       >
         <Shuffle className="w-4 h-4" />
       </button>
+      {typeof onToggleMagicShuffle === 'function' && (
+        <button
+          onClick={onToggleMagicShuffle}
+          aria-label={isMagicShuffle ? 'Disable Magic Shuffle' : 'Enable Magic Shuffle'}
+          className={`shrink-0 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-full flex items-center justify-center transition cursor-pointer ${
+            isMagicShuffle
+              ? 'text-[#1ED760] bg-[#1ED760]/15 border border-[#1ED760]/30'
+              : 'text-[#8A8A8E] hover:text-white'
+          }`}
+        >
+          {isMagicShuffleLoading ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Sparkles className="w-4 h-4" />
+          )}
+        </button>
+      )}
       <button
         onClick={onToggleRepeat}
         aria-label={

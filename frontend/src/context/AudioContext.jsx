@@ -6,10 +6,17 @@ import { useUiStore } from '../store/useUiStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { prepareTrackSelection, parsePlayTrackArgs } from '../engine/trackTransitionSync';
 import {
+  shuffleTracksWithArtistSpacing,
+  interleaveMagicShuffleTracks,
+  stripMagicShuffleTracks,
+} from '../engine/shuffle';
+import {
   initRecommendationRuntime,
   getRecStorage,
   getTelemetry,
+  recordLibraryFeedback,
 } from '../recommendation/runtime';
+import { buildSongKey } from '../recommendation/normalize';
 import { recommendationEngine } from '../recommendation/index';
 import {
   createAutoplayCoordinator,
@@ -26,6 +33,8 @@ export const AudioContext = createContext({
   duration: 0,
   volume: 0.74,
   isShuffle: false,
+  isMagicShuffle: false,
+  isMagicShuffleLoading: false,
   isRepeat: false,
   repeatMode: 'off',
   autoplayRecsEnabled: true,
@@ -48,6 +57,8 @@ export const AudioContext = createContext({
   seekTo: () => {},
   setVolumeLevel: () => {},
   toggleShuffle: () => {},
+  toggleMagicShuffle: () => {},
+  removeMagicShuffleTrack: () => {},
   toggleRepeat: () => {},
   toggleEmptyPlayer: () => {},
   toggleLikeTrack: () => {},
@@ -80,14 +91,21 @@ export const AudioProvider = ({ children }) => {
   const [currentTime, setCurrentTime] = useState(initialState.currentTime || 0);
   const [duration, setDuration] = useState(defaultTrack?.seconds || 0);
   const [volume, setVolume] = useState(typeof initialState.volume === 'number' ? initialState.volume : 0.74);
-  const [isShuffle, setIsShuffle] = useState(Boolean(initialState.isShuffle));
+  const [isShuffle, setIsShuffle] = useState(Boolean(initialState.isShuffle || initialState.isMagicShuffle));
+  const [isMagicShuffle, setIsMagicShuffle] = useState(Boolean(initialState.isMagicShuffle));
+  const [isMagicShuffleLoading, setIsMagicShuffleLoading] = useState(false);
+  const magicShuffleSeqRef = useRef(0);
   const initialRepeatMode = initialState.repeatMode || (initialState.isRepeat ? 'all' : 'off');
   const [repeatMode, setRepeatMode] = useState(initialRepeatMode);
   const [isRepeat, setIsRepeat] = useState(initialRepeatMode !== 'off');
   const [autoplayRecsEnabled, setAutoplayRecsEnabledState] = useState(true);
   const [isEmptyPlayer, setIsEmptyPlayer] = useState(!defaultTrack);
-  const [originalQueue, setOriginalQueue] = useState(defaultQueue);
-  const originalQueueRef = useRef(defaultQueue);
+  const initialOriginalQueue =
+    Array.isArray(initialState.originalQueue) && initialState.originalQueue.length > 0
+      ? stripMagicShuffleTracks(initialState.originalQueue)
+      : stripMagicShuffleTracks(defaultQueue);
+  const [originalQueue, setOriginalQueue] = useState(initialOriginalQueue);
+  const originalQueueRef = useRef(initialOriginalQueue);
   const uiMoodState = useUiStore((s) => s.moodState);
 
   // App-level interactive state
@@ -127,6 +145,7 @@ export const AudioProvider = ({ children }) => {
     queue,
     originalQueue,
     isShuffle,
+    isMagicShuffle,
     isRepeat,
     repeatMode,
     autoplayRecsEnabled,
@@ -143,6 +162,7 @@ export const AudioProvider = ({ children }) => {
       queue,
       originalQueue,
       isShuffle,
+      isMagicShuffle,
       isRepeat,
       repeatMode,
       autoplayRecsEnabled,
@@ -151,7 +171,7 @@ export const AudioProvider = ({ children }) => {
       currentTime,
       isEmptyPlayer,
     };
-  }, [currentTrack, currentTrackIndex, queue, originalQueue, isShuffle, isRepeat, repeatMode, autoplayRecsEnabled, isPlaying, volume, currentTime, isEmptyPlayer]);
+  }, [currentTrack, currentTrackIndex, queue, originalQueue, isShuffle, isMagicShuffle, isRepeat, repeatMode, autoplayRecsEnabled, isPlaying, volume, currentTime, isEmptyPlayer]);
 
   // Sync to body paused-eq class
   useEffect(() => {
@@ -167,14 +187,16 @@ export const AudioProvider = ({ children }) => {
     playbackPersistence.save({
       currentTrack,
       queue,
+      originalQueue,
       volume,
       currentTime,
       isShuffle,
+      isMagicShuffle,
       isRepeat,
       repeatMode,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTrack, queue, volume, isShuffle, isRepeat, repeatMode]); // Note: currentTime excluded from direct dependency to prevent 500ms disk thrashing
+  }, [currentTrack, queue, originalQueue, volume, isShuffle, isMagicShuffle, isRepeat, repeatMode]); // Note: currentTime excluded from direct dependency to prevent 500ms disk thrashing
 
   // Periodic 5-second state persistence while playing + pagehide / visibilitychange listeners (for mobile background preservation)
   useEffect(() => {
@@ -183,9 +205,11 @@ export const AudioProvider = ({ children }) => {
       playbackPersistence.save({
         currentTrack: cur.currentTrack,
         queue: cur.queue,
+        originalQueue: cur.originalQueue,
         volume: cur.volume,
         currentTime: cur.currentTime,
         isShuffle: cur.isShuffle,
+        isMagicShuffle: cur.isMagicShuffle,
         isRepeat: cur.isRepeat,
         repeatMode: cur.repeatMode,
       });
@@ -309,7 +333,7 @@ export const AudioProvider = ({ children }) => {
   const playSelectedTrack = useCallback(async (track, customQueueOrOptions = null, maybeOptions = null) => {
     if (!track) return;
 
-    const { customQueue, origin } = parsePlayTrackArgs(customQueueOrOptions, maybeOptions);
+    const { customQueue, origin, forceShuffle, forceMagicShuffle } = parsePlayTrackArgs(customQueueOrOptions, maybeOptions);
 
     const previousTrackVideoId = stateRef.current.currentTrack?.videoId || null;
     const { shouldLoadOnPlayerRef, isSameTrack } = prepareTrackSelection({
@@ -362,35 +386,59 @@ export const AudioProvider = ({ children }) => {
 
     let effectiveQueue;
     let effectiveIndex;
+    const requestedMagicShuffle =
+      typeof forceMagicShuffle === 'boolean'
+        ? forceMagicShuffle
+        : stateRef.current.isMagicShuffle;
+    const requestedShuffle =
+      typeof forceShuffle === 'boolean'
+        ? (forceShuffle || requestedMagicShuffle)
+        : (requestedMagicShuffle ? true : stateRef.current.isShuffle);
+
+    if (typeof forceShuffle === 'boolean' || typeof forceMagicShuffle === 'boolean') {
+      setIsShuffle(requestedShuffle);
+      setIsMagicShuffle(requestedMagicShuffle);
+      stateRef.current = {
+        ...stateRef.current,
+        isShuffle: requestedShuffle,
+        isMagicShuffle: requestedMagicShuffle,
+      };
+    }
 
     if (customQueue && Array.isArray(customQueue) && customQueue.length > 0) {
       if (origin !== 'autoplay') {
         autoplayCoordinatorRef.current?.clearPending();
       }
-      setOriginalQueue(customQueue);
-      originalQueueRef.current = customQueue;
+      const cleanCustomQueue = stripMagicShuffleTracks(customQueue);
+      const baseQueueToStore = cleanCustomQueue.length > 0 ? cleanCustomQueue : customQueue;
+      setOriginalQueue(baseQueueToStore);
+      originalQueueRef.current = baseQueueToStore;
 
-      const foundIdx = customQueue.findIndex(
+      const foundIdx = baseQueueToStore.findIndex(
         (t) => (activeTrack.videoId && t.videoId === activeTrack.videoId) || t.id === activeTrack.id || (t.title === activeTrack.title && t.artist === activeTrack.artist)
       );
-      const queueTrack = foundIdx !== -1 ? { ...customQueue[foundIdx], ...activeTrack } : activeTrack;
+      const queueTrack = foundIdx !== -1 ? { ...baseQueueToStore[foundIdx], ...activeTrack } : activeTrack;
 
-      if (stateRef.current.isShuffle && customQueue.length > 1) {
-        const others = customQueue.filter((_, idx) => idx !== foundIdx);
-        for (let i = others.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [others[i], others[j]] = [others[j], others[i]];
-        }
-        effectiveQueue = [queueTrack, ...others];
+      if (requestedShuffle && baseQueueToStore.length > 1) {
+        effectiveQueue = shuffleTracksWithArtistSpacing(
+          foundIdx !== -1
+            ? baseQueueToStore.map((t, idx) => (idx === foundIdx ? queueTrack : t))
+            : [queueTrack, ...baseQueueToStore],
+          { anchorTrack: queueTrack }
+        );
         effectiveIndex = 0;
       } else {
         effectiveQueue = foundIdx !== -1
-          ? customQueue.map((t, idx) => (idx === foundIdx ? queueTrack : t))
-          : customQueue;
+          ? baseQueueToStore.map((t, idx) => (idx === foundIdx ? queueTrack : t))
+          : baseQueueToStore;
         effectiveIndex = foundIdx !== -1 ? foundIdx : 0;
       }
       setQueue(effectiveQueue);
       setCurrentTrackIndex(effectiveIndex);
+      stateRef.current = {
+        ...stateRef.current,
+        originalQueue: baseQueueToStore,
+      };
     } else {
       const currentQueue = stateRef.current.queue;
       const existsIndex = currentQueue.findIndex(
@@ -798,70 +846,302 @@ export const AudioProvider = ({ children }) => {
   }, [showToast]);
 
   const toggleShuffle = useCallback(() => {
-    setIsShuffle((prev) => {
-      const willBeShuffle = !prev;
-      const curQueue = stateRef.current.queue;
-      const curTrack = stateRef.current.currentTrack;
+    const prevShuffle = stateRef.current.isShuffle;
+    const prevMagic = stateRef.current.isMagicShuffle;
+    const willBeShuffle = !prevShuffle;
+    const curQueue = stateRef.current.queue || [];
+    const curTrack = stateRef.current.currentTrack;
 
-      if (willBeShuffle) {
-        // Save current queue as originalQueue
-        const savedOriginal = originalQueueRef.current?.length ? [...originalQueueRef.current] : [...curQueue];
-        setOriginalQueue(savedOriginal);
-        originalQueueRef.current = savedOriginal;
+    const preloadAtIndex = (q, idx) => {
+      const next = q[idx + 1];
+      if (next?.videoId && next.videoId !== curTrack?.videoId) {
+        playerRef.current?.preloadNextStreamUrl?.(next.videoId);
+      }
+    };
 
-        if (curQueue.length > 1 && curTrack) {
-          const curIndex = curQueue.findIndex(
-            (t) => (curTrack.videoId && t.videoId === curTrack.videoId) || t.id === curTrack.id
-          );
-          const active = curIndex !== -1 ? curQueue[curIndex] : curTrack;
-          const remaining = curQueue.filter((_, idx) => idx !== curIndex);
+    if (willBeShuffle) {
+      const cleanOriginal = stripMagicShuffleTracks(
+        originalQueueRef.current?.length ? originalQueueRef.current : curQueue
+      );
+      setOriginalQueue(cleanOriginal);
+      originalQueueRef.current = cleanOriginal;
 
-          // Fisher-Yates shuffle
-          for (let i = remaining.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [remaining[i], remaining[j]] = [remaining[j], remaining[i]];
-          }
-
-          const shuffled = [active, ...remaining];
-          setQueue(shuffled);
-          setCurrentTrackIndex(0);
-          stateRef.current = {
-            ...stateRef.current,
-            queue: shuffled,
-            currentTrackIndex: 0,
-            isShuffle: true,
-          };
-        } else {
-          stateRef.current = {
-            ...stateRef.current,
-            isShuffle: true,
-          };
-        }
-        showToast('Shuffle Queue Enabled');
-      } else {
-        // Turning Shuffle OFF: restore originalQueue
-        const restored = originalQueueRef.current?.length ? [...originalQueueRef.current] : [...curQueue];
-        setQueue(restored);
-
-        let restoredIndex = 0;
-        if (curTrack) {
-          const found = restored.findIndex(
-            (t) => (curTrack.videoId && t.videoId === curTrack.videoId) || t.id === curTrack.id
-          );
-          if (found !== -1) restoredIndex = found;
-        }
-        setCurrentTrackIndex(restoredIndex);
+      if (cleanOriginal.length > 1) {
+        const shuffled = shuffleTracksWithArtistSpacing(cleanOriginal, {
+          anchorTrack: curTrack,
+        });
+        setQueue(shuffled);
+        setCurrentTrackIndex(0);
+        setIsShuffle(true);
         stateRef.current = {
           ...stateRef.current,
-          queue: restored,
-          currentTrackIndex: restoredIndex,
-          isShuffle: false,
+          queue: shuffled,
+          originalQueue: cleanOriginal,
+          currentTrackIndex: 0,
+          isShuffle: true,
         };
-        showToast('Shuffle Queue Disabled');
+        preloadAtIndex(shuffled, 0);
+      } else {
+        setIsShuffle(true);
+        stateRef.current = {
+          ...stateRef.current,
+          isShuffle: true,
+        };
       }
-      return willBeShuffle;
-    });
+      showToast('Shuffle Queue Enabled');
+    } else {
+      // Turning regular shuffle OFF also disables Magic Shuffle and strips injected tracks
+      magicShuffleSeqRef.current += 1;
+      setIsMagicShuffleLoading(false);
+      if (prevMagic) {
+        setIsMagicShuffle(false);
+      }
+      const restored = stripMagicShuffleTracks(
+        originalQueueRef.current?.length ? originalQueueRef.current : curQueue
+      );
+      setQueue(restored);
+
+      let restoredIndex = 0;
+      if (curTrack) {
+        const found = restored.findIndex(
+          (t) => (curTrack.videoId && t.videoId === curTrack.videoId) || t.id === curTrack.id
+        );
+        if (found !== -1) restoredIndex = found;
+      }
+      setCurrentTrackIndex(restoredIndex);
+      setIsShuffle(false);
+      stateRef.current = {
+        ...stateRef.current,
+        queue: restored,
+        originalQueue: restored,
+        currentTrackIndex: restoredIndex,
+        isShuffle: false,
+        isMagicShuffle: false,
+      };
+      preloadAtIndex(restored, restoredIndex);
+      showToast(prevMagic ? 'Shuffle & Magic Shuffle Disabled' : 'Shuffle Queue Disabled');
+    }
   }, [showToast]);
+
+  const enrichQueueWithMagicShuffle = useCallback(async (baseShuffled, curTrack) => {
+    const seq = magicShuffleSeqRef.current + 1;
+    magicShuffleSeqRef.current = seq;
+    setIsMagicShuffleLoading(true);
+
+    try {
+      const cleanBase = stripMagicShuffleTracks(baseShuffled);
+      const seedCandidates = curTrack
+        ? [curTrack, ...cleanBase.filter((t) => (t.videoId || t.id) !== (curTrack.videoId || curTrack.id))]
+        : cleanBase;
+      const excludeVideoIds = cleanBase.map((t) => t.videoId || t.id).filter(Boolean);
+      const excludeSongKeys = cleanBase.map((t) => t.songKey || buildSongKey(t)?.songKey).filter(Boolean);
+      const activeMoodSlug = useUiStore.getState().getEffectiveMood();
+
+      const discoveries = await recommendationEngine.getMagicShuffleCandidates({
+        seedTracks: seedCandidates.slice(0, 8),
+        excludeVideoIds,
+        excludeSongKeys,
+        activeMood: activeMoodSlug,
+        limit: 8,
+        isOffline: typeof navigator !== 'undefined' && navigator.onLine === false,
+      });
+
+      // Ignore if Magic Shuffle was toggled off or superseded by another call
+      if (magicShuffleSeqRef.current !== seq || !stateRef.current.isMagicShuffle) {
+        return;
+      }
+
+      if (!Array.isArray(discoveries) || discoveries.length === 0) {
+        showToast('Magic Shuffle active • No extra discoveries available yet');
+        return;
+      }
+
+      const activeVid = stateRef.current.currentTrack?.videoId || stateRef.current.currentTrack?.id;
+      const startIndex = Math.max(
+        0,
+        cleanBase.findIndex((t) => (t.videoId || t.id) === activeVid)
+      );
+
+      const interleaved = interleaveMagicShuffleTracks(cleanBase, discoveries, {
+        interval: 5,
+        startIndex,
+      });
+
+      const nextActiveIdx = Math.max(
+        0,
+        interleaved.findIndex((t) => (t.videoId || t.id) === activeVid)
+      );
+
+      setQueue(interleaved);
+      setCurrentTrackIndex(nextActiveIdx);
+      stateRef.current = {
+        ...stateRef.current,
+        queue: interleaved,
+        currentTrackIndex: nextActiveIdx,
+      };
+
+      const nextTrack = interleaved[nextActiveIdx + 1];
+      if (nextTrack?.videoId && nextTrack.videoId !== activeVid) {
+        playerRef.current?.preloadNextStreamUrl?.(nextTrack.videoId);
+      }
+
+      const injectedCount = interleaved.length - cleanBase.length;
+      if (injectedCount > 0) {
+        showToast(`Magic Shuffle • Added ${injectedCount} discoveries`);
+      }
+    } catch (err) {
+      console.warn('[AudioContext] Magic Shuffle enrichment error:', err);
+    } finally {
+      if (magicShuffleSeqRef.current === seq) {
+        setIsMagicShuffleLoading(false);
+      }
+    }
+  }, [showToast]);
+
+  const toggleMagicShuffle = useCallback(() => {
+    const prevMagic = stateRef.current.isMagicShuffle;
+    const curQueue = stateRef.current.queue || [];
+    const curTrack = stateRef.current.currentTrack;
+
+    if (!prevMagic) {
+      // Turning Magic Shuffle ON
+      const cleanOriginal = stripMagicShuffleTracks(
+        originalQueueRef.current?.length ? originalQueueRef.current : curQueue
+      );
+      setOriginalQueue(cleanOriginal);
+      originalQueueRef.current = cleanOriginal;
+
+      let baseShuffled = stripMagicShuffleTracks(curQueue);
+      if (!stateRef.current.isShuffle && cleanOriginal.length > 1) {
+        baseShuffled = shuffleTracksWithArtistSpacing(cleanOriginal, {
+          anchorTrack: curTrack,
+        });
+      }
+
+      const activeVid = curTrack?.videoId || curTrack?.id;
+      const activeIdx = Math.max(
+        0,
+        baseShuffled.findIndex((t) => (t.videoId || t.id) === activeVid)
+      );
+
+      setQueue(baseShuffled);
+      setCurrentTrackIndex(activeIdx);
+      setIsShuffle(true);
+      setIsMagicShuffle(true);
+      stateRef.current = {
+        ...stateRef.current,
+        queue: baseShuffled,
+        originalQueue: cleanOriginal,
+        currentTrackIndex: activeIdx,
+        isShuffle: true,
+        isMagicShuffle: true,
+      };
+
+      if (baseShuffled.length > 0) {
+        showToast('Magic Shuffle ON • Finding vibe matches...');
+        enrichQueueWithMagicShuffle(baseShuffled, curTrack);
+      } else {
+        showToast('Magic Shuffle ON');
+      }
+    } else {
+      // Turning Magic Shuffle OFF: strip injected tracks cleanly while preserving regular shuffle state
+      magicShuffleSeqRef.current += 1;
+      setIsMagicShuffleLoading(false);
+      setIsMagicShuffle(false);
+
+      const stripped = stripMagicShuffleTracks(curQueue);
+      const fallbackBase =
+        stripped.length > 0
+          ? stripped
+          : stripMagicShuffleTracks(originalQueueRef.current || []);
+
+      let nextIdx = 0;
+      const curVid = curTrack?.videoId || curTrack?.id;
+      if (curVid) {
+        const found = fallbackBase.findIndex((t) => (t.videoId || t.id) === curVid);
+        if (found !== -1) {
+          nextIdx = found;
+        }
+      }
+
+      setQueue(fallbackBase);
+      setCurrentTrackIndex(nextIdx);
+      stateRef.current = {
+        ...stateRef.current,
+        queue: fallbackBase,
+        currentTrackIndex: nextIdx,
+        isMagicShuffle: false,
+      };
+
+      const nextTrack = fallbackBase[nextIdx + 1];
+      if (nextTrack?.videoId && nextTrack.videoId !== curVid) {
+        playerRef.current?.preloadNextStreamUrl?.(nextTrack.videoId);
+      }
+      showToast('Magic Shuffle OFF');
+    }
+  }, [enrichQueueWithMagicShuffle, showToast]);
+
+  const removeMagicShuffleTrack = useCallback((videoId) => {
+    if (!videoId) return;
+    const curQueue = stateRef.current.queue || [];
+    const target = curQueue.find((t) => (t.videoId || t.id) === videoId);
+    if (target) {
+      recordLibraryFeedback({
+        track: target,
+        action: 'thumbs_down',
+        origin: 'magic_shuffle',
+      }).catch(() => {});
+    }
+
+    const curTrack = stateRef.current.currentTrack;
+    const isRemovingCurrent = curTrack && (curTrack.videoId || curTrack.id) === videoId;
+    const nextQueue = curQueue.filter((t) => (t.videoId || t.id) !== videoId);
+    const activeVid = curTrack?.videoId || curTrack?.id;
+    const nextIdx = isRemovingCurrent
+      ? 0
+      : Math.max(0, nextQueue.findIndex((t) => (t.videoId || t.id) === activeVid));
+
+    setQueue(nextQueue);
+    setCurrentTrackIndex(nextIdx);
+    stateRef.current = {
+      ...stateRef.current,
+      queue: nextQueue,
+      currentTrackIndex: nextIdx,
+    };
+
+    if (isRemovingCurrent && nextQueue.length > 0) {
+      playSelectedTrack(nextQueue[0], nextQueue, { origin: nextQueue[0]?._recOrigin || 'queue' });
+    }
+    showToast('Removed Magic Shuffle suggestion');
+  }, [playSelectedTrack, showToast]);
+
+  const enableShuffleForQueue = useCallback((track, customQueue, { magic = false, origin = 'playlist' } = {}) => {
+    if (!Array.isArray(customQueue) || customQueue.length === 0) return;
+    const cleanQueue = stripMagicShuffleTracks(customQueue);
+    const chosenTrack = track || cleanQueue[Math.floor(Math.random() * cleanQueue.length)];
+    const shuffled = shuffleTracksWithArtistSpacing(cleanQueue, { anchorTrack: chosenTrack });
+
+    setOriginalQueue(cleanQueue);
+    originalQueueRef.current = cleanQueue;
+    setIsShuffle(true);
+    setIsMagicShuffle(Boolean(magic));
+    stateRef.current = {
+      ...stateRef.current,
+      originalQueue: cleanQueue,
+      isShuffle: true,
+      isMagicShuffle: Boolean(magic),
+    };
+
+    playSelectedTrack(chosenTrack, shuffled, {
+      origin,
+      forceShuffle: true,
+      forceMagicShuffle: Boolean(magic),
+    });
+
+    if (magic) {
+      enrichQueueWithMagicShuffle(shuffled, chosenTrack);
+    }
+  }, [enrichQueueWithMagicShuffle, playSelectedTrack]);
 
   const toggleRepeat = useCallback(() => {
     setRepeatMode((prev) => {
@@ -999,6 +1279,8 @@ export const AudioProvider = ({ children }) => {
         duration,
         volume,
         isShuffle,
+        isMagicShuffle,
+        isMagicShuffleLoading,
         isRepeat,
         repeatMode,
         autoplayRecsEnabled,
@@ -1012,6 +1294,7 @@ export const AudioProvider = ({ children }) => {
         unlock,
         playSelectedTrack,
         playTrack,
+        enableShuffleForQueue,
         addToQueue,
         setAutoplayRecsEnabled,
         skipTrack,
@@ -1023,6 +1306,8 @@ export const AudioProvider = ({ children }) => {
         seekTo,
         setVolumeLevel,
         toggleShuffle,
+        toggleMagicShuffle,
+        removeMagicShuffleTrack,
         toggleRepeat,
         toggleEmptyPlayer,
         toggleLikeTrack,

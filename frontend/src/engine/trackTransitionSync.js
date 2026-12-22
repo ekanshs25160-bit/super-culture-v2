@@ -114,35 +114,36 @@ export function syncAudioEngineTrack({
 export function parsePlayTrackArgs(customQueueOrOptions = null, maybeOptions = null) {
   let customQueue = null;
   let origin = 'user_pick';
+  let forceShuffle;
+  let forceMagicShuffle;
+
+  const extractFlags = (opts) => {
+    if (!opts || typeof opts !== 'object') return;
+    if (typeof opts.origin === 'string' && opts.origin.trim()) {
+      origin = opts.origin.trim();
+    }
+    if (typeof opts.forceShuffle === 'boolean') {
+      forceShuffle = opts.forceShuffle;
+    }
+    if (typeof opts.forceMagicShuffle === 'boolean') {
+      forceMagicShuffle = opts.forceMagicShuffle;
+    }
+  };
 
   if (Array.isArray(customQueueOrOptions)) {
     customQueue = customQueueOrOptions;
-    if (
-      maybeOptions &&
-      typeof maybeOptions === 'object' &&
-      typeof maybeOptions.origin === 'string' &&
-      maybeOptions.origin.trim()
-    ) {
-      origin = maybeOptions.origin.trim();
-    }
+    extractFlags(maybeOptions);
   } else if (customQueueOrOptions && typeof customQueueOrOptions === 'object') {
     if (Array.isArray(customQueueOrOptions.queue)) {
       customQueue = customQueueOrOptions.queue;
     }
-    if (
-      typeof customQueueOrOptions.origin === 'string' &&
-      customQueueOrOptions.origin.trim()
-    ) {
-      origin = customQueueOrOptions.origin.trim();
-    }
-  } else if (
-    maybeOptions &&
-    typeof maybeOptions === 'object' &&
-    typeof maybeOptions.origin === 'string' &&
-    maybeOptions.origin.trim()
-  ) {
-    origin = maybeOptions.origin.trim();
+    extractFlags(customQueueOrOptions);
+  } else {
+    extractFlags(maybeOptions);
   }
 
-  return { customQueue, origin };
+  const result = { customQueue, origin };
+  if (typeof forceShuffle === 'boolean') result.forceShuffle = forceShuffle;
+  if (typeof forceMagicShuffle === 'boolean') result.forceMagicShuffle = forceMagicShuffle;
+  return result;
 }

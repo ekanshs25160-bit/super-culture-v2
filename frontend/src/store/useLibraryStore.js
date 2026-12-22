@@ -17,6 +17,7 @@ import {
 import { useUiStore } from './useUiStore.js';
 import { recordLibraryFeedback } from '../recommendation/runtime.js';
 import { recommendationEngine } from '../recommendation/index.js';
+import { buildSongKey } from '../recommendation/normalize.js';
 
 const GENERATED_MIX_META_KEY = 'superculture_generated_mix_meta_v1';
 
@@ -384,12 +385,150 @@ export const useLibraryStore = create((set, get) => ({
     }
   },
 
+  updatePlaylistMeta: async (playlistId, { name, description } = {}) => {
+    if (!playlistId) return false;
+    const prevPlaylists = get().playlists;
+    const target = prevPlaylists.find((p) => p.id === playlistId);
+    if (!target) return false;
+
+    const patch = {};
+    if (name !== undefined && String(name).trim()) {
+      patch.name = String(name).trim().slice(0, 120);
+    }
+    if (description !== undefined) {
+      patch.description = String(description).slice(0, 500);
+    }
+    if (Object.keys(patch).length === 0) return true;
+
+    const nextPlaylists = prevPlaylists.map((p) =>
+      p.id === playlistId ? { ...p, ...patch, updatedAt: new Date().toISOString() } : p
+    );
+    set({ playlists: nextPlaylists });
+
+    if (playlistId.startsWith('temp-playlist-') || !apiClient.library?.updatePlaylist) {
+      return true;
+    }
+
+    try {
+      await apiClient.library.updatePlaylist(playlistId, patch);
+      return true;
+    } catch (err) {
+      console.error('[LibraryStore] updatePlaylistMeta failed, rolling back:', err);
+      set({ playlists: prevPlaylists, error: 'Failed to update playlist' });
+      return false;
+    }
+  },
+
   updatePlaylistName: (playlistId, newName) =>
-    set((state) => ({
-      playlists: state.playlists.map((p) =>
-        p.id === playlistId ? { ...p, name: newName } : p
-      ),
-    })),
+    get().updatePlaylistMeta(playlistId, { name: newName }),
+
+  reorderPlaylistTracks: async (playlistId, fromIndex, toIndex) => {
+    if (!playlistId) return false;
+    const prevPlaylists = get().playlists;
+    const target = prevPlaylists.find((p) => p.id === playlistId);
+    if (!target || !Array.isArray(target.tracks)) return false;
+
+    const list = [...target.tracks];
+    if (
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= list.length ||
+      toIndex >= list.length ||
+      fromIndex === toIndex
+    ) {
+      return false;
+    }
+
+    const [moved] = list.splice(fromIndex, 1);
+    list.splice(toIndex, 0, moved);
+
+    const nextPlaylists = prevPlaylists.map((p) =>
+      p.id === playlistId ? { ...p, tracks: list } : p
+    );
+    persistTracks(playlistId, list);
+    set({ playlists: nextPlaylists });
+
+    if (playlistId.startsWith('temp-playlist-') || !apiClient.library?.reorderPlaylistTracks) {
+      return true;
+    }
+
+    try {
+      const videoIds = list.map((t) => t.videoId || t.id).filter(Boolean);
+      await apiClient.library.reorderPlaylistTracks(playlistId, videoIds);
+      return true;
+    } catch (err) {
+      console.error('[LibraryStore] reorderPlaylistTracks failed, rolling back:', err);
+      persistTracks(playlistId, target.tracks);
+      set({ playlists: prevPlaylists, error: 'Failed to reorder playlist' });
+      return false;
+    }
+  },
+
+  deduplicatePlaylist: async (playlistId) => {
+    if (!playlistId) return { removedCount: 0 };
+    const playlists = get().playlists;
+    const target = playlists.find((p) => p.id === playlistId);
+    if (!target || !Array.isArray(target.tracks)) return { removedCount: 0 };
+
+    const seenIds = new Set();
+    const seenKeys = new Set();
+    const uniqueTracks = [];
+    const removedVideoIds = [];
+
+    for (const track of target.tracks) {
+      const vid = track?.videoId || track?.id || '';
+      const key = track?.songKey || buildSongKey(track)?.songKey || '';
+      const isDupId = Boolean(vid && seenIds.has(vid));
+      const isDupKey = Boolean(key && seenKeys.has(key));
+      if (isDupId || isDupKey) {
+        if (vid) removedVideoIds.push(vid);
+        continue;
+      }
+      if (vid) seenIds.add(vid);
+      if (key) seenKeys.add(key);
+      uniqueTracks.push(track);
+    }
+
+    const removedCount = target.tracks.length - uniqueTracks.length;
+    if (removedCount === 0) return { removedCount: 0 };
+
+    const nextPlaylists = playlists.map((p) =>
+      p.id === playlistId ? { ...p, tracks: uniqueTracks } : p
+    );
+    persistTracks(playlistId, uniqueTracks);
+    set({ playlists: nextPlaylists });
+
+    if (!playlistId.startsWith('temp-playlist-')) {
+      const uniqueRemovedIds = Array.from(new Set(removedVideoIds));
+      for (const vid of uniqueRemovedIds) {
+        // Only delete from backend if videoId no longer appears in kept tracks
+        const stillKept = uniqueTracks.some((t) => (t.videoId || t.id) === vid);
+        if (!stillKept && apiClient.library?.removeTrackFromPlaylist) {
+          apiClient.library.removeTrackFromPlaylist(playlistId, vid).catch(() => {});
+        }
+      }
+      if (apiClient.library?.reorderPlaylistTracks) {
+        const videoIds = uniqueTracks.map((t) => t.videoId || t.id).filter(Boolean);
+        apiClient.library.reorderPlaylistTracks(playlistId, videoIds).catch(() => {});
+      }
+    }
+
+    return { removedCount };
+  },
+
+  duplicatePlaylist: async (playlistId) => {
+    if (!playlistId) return null;
+    const target = get().playlists.find((p) => p.id === playlistId);
+    if (!target) return null;
+    const baseName = (target.name || target.title || 'Playlist').trim();
+    const copyName = `${baseName} (Copy)`;
+    const tracks = Array.isArray(target.tracks) ? target.tracks : [];
+    // Never inherit isGeneratedMix: true since the user explicitly copied it
+    return get().createPlaylistWithMultipleTracks(copyName, tracks, {
+      description: target.description || '',
+      isGeneratedMix: false,
+    });
+  },
 
   createPlaylistWithTrack: async (name, track) => {
     const created = await get().createPlaylist(name);

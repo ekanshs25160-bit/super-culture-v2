@@ -1,6 +1,6 @@
 import { useContext, useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Heart, Plus, SlidersHorizontal, Play, Pause } from 'lucide-react';
+import { Heart, Plus, Play, Pause, Sparkles, ThumbsDown } from 'lucide-react';
 import { AudioContext } from '../context/AudioContext';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useUiStore } from '../store/useUiStore';
@@ -21,9 +21,9 @@ const formatTime = (sec) => {
 export default function PlayerBar() {
   const {
     currentTrack, queue, isPlaying, currentTime, duration, volume,
-    isShuffle, isRepeat, repeatMode, isEmptyPlayer, toastMessage, playTrack,
+    isShuffle, isMagicShuffle, isMagicShuffleLoading, isRepeat, repeatMode, isEmptyPlayer, toastMessage, playTrack,
     togglePlay, skipNext, skipPrev, seekTo, setVolumeLevel,
-    toggleShuffle, toggleRepeat, showToast, unlock,
+    toggleShuffle, toggleMagicShuffle, removeMagicShuffleTrack, toggleRepeat, showToast, unlock,
   } = useContext(AudioContext);
 
   const isLiked = useLibraryStore((s) => s.isLiked(currentTrack?.videoId || currentTrack?.id));
@@ -169,10 +169,13 @@ export default function PlayerBar() {
             isOpen={isTrayOpen}
             trayRef={trayRef}
             isShuffle={isShuffle}
+            isMagicShuffle={isMagicShuffle}
+            isMagicShuffleLoading={isMagicShuffleLoading}
             isRepeat={isRepeat}
             repeatMode={repeatMode}
             volumePct={volumePct}
             onToggleShuffle={toggleShuffle}
+            onToggleMagicShuffle={toggleMagicShuffle}
             onToggleRepeat={toggleRepeat}
             onVolumeClick={handleVolumeClick}
             onAddToPlaylist={(e) => {
@@ -281,17 +284,39 @@ export default function PlayerBar() {
                     <p id="player-title" className="text-xs sm:text-sm font-semibold text-[#F4F4F2] truncate">
                       {currentTrack.title}
                     </p>
-                    <p
-                      id="player-artist"
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p
+                        id="player-artist"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (currentTrack.artist) navigate(`/artist/${encodeURIComponent(currentTrack.artist)}`);
+                        }}
+                        className="text-[11px] sm:text-xs text-[#8A8A8E] truncate hover:underline hover:text-[#1ED760] transition cursor-pointer"
+                      >
+                        {currentTrack.artist}
+                      </p>
+                      {currentTrack._isMagicShuffle && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1ED760]/15 border border-[#1ED760]/30 text-[9px] font-medium text-[#1ED760] shrink-0">
+                          <Sparkles className="w-2.5 h-2.5" aria-hidden="true" />
+                          <span>Magic Shuffle</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {currentTrack._isMagicShuffle && (
+                    <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (currentTrack.artist) navigate(`/artist/${encodeURIComponent(currentTrack.artist)}`);
+                        removeMagicShuffleTrack(currentTrack.videoId || currentTrack.id);
                       }}
-                      className="text-[11px] sm:text-xs text-[#8A8A8E] truncate hover:underline hover:text-[#1ED760] transition cursor-pointer"
+                      aria-label="Not interested in this Magic Shuffle song"
+                      title="Remove Magic Shuffle track"
+                      className="flex min-w-[36px] min-h-[36px] rounded-full bg-white/10 hover:bg-red-500/20 border border-white/20 items-center justify-center text-[#8A8A8E] hover:text-red-400 transition shrink-0 cursor-pointer"
                     >
-                      {currentTrack.artist}
-                    </p>
-                  </div>
+                      <ThumbsDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
 
                   <button
                     id="like-btn"
@@ -336,6 +361,8 @@ export default function PlayerBar() {
               isEmptyPlayer={isEmptyPlayer}
               isAutoplayBlocked={isAutoplayBlocked}
               isShuffle={isShuffle}
+              isMagicShuffle={isMagicShuffle}
+              isMagicShuffleLoading={isMagicShuffleLoading}
               isRepeat={isRepeat}
               repeatMode={repeatMode}
               currentSeconds={currentSeconds}
@@ -345,6 +372,7 @@ export default function PlayerBar() {
               formatTime={formatTime}
               onTogglePlay={handleMasterPlay}
               onToggleShuffle={toggleShuffle}
+              onToggleMagicShuffle={toggleMagicShuffle}
               onToggleRepeat={toggleRepeat}
               onSkipPrev={handleSkipPrev}
               onSkipNext={handleSkipNext}
@@ -373,6 +401,8 @@ export default function PlayerBar() {
         isPlaying={isPlaying}
         isAutoplayBlocked={isAutoplayBlocked}
         isShuffle={isShuffle}
+        isMagicShuffle={isMagicShuffle}
+        isMagicShuffleLoading={isMagicShuffleLoading}
         isRepeat={isRepeat}
         repeatMode={repeatMode}
         isLiked={isLiked}
@@ -388,6 +418,8 @@ export default function PlayerBar() {
           seekTo(sec);
         }}
         onToggleShuffle={toggleShuffle}
+        onToggleMagicShuffle={toggleMagicShuffle}
+        onRemoveMagicShuffleTrack={removeMagicShuffleTrack}
         onToggleRepeat={toggleRepeat}
         onToggleLike={handleLikeClick}
         onSelectTrack={(track) => {

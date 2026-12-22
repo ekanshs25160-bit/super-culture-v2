@@ -1132,6 +1132,48 @@ export async function getUpNext(videoId) {
 }
 
 /**
+ * Native YouTube Music search suggestions via
+ * https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false
+ */
+export async function getSearchSuggestions(query) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return { suggestions: [] };
+
+  const suggestions = [];
+  const seen = new Set();
+
+  try {
+    const res = await httpPost(
+      'https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false',
+      YTM_HEADERS,
+      {
+        context: YTM_CONTEXT,
+        input: trimmed,
+      }
+    );
+
+    const sections = res?.data?.contents || [];
+    for (const sec of sections) {
+      const items = sec?.searchSuggestionsSectionRenderer?.contents || [];
+      for (const entry of items) {
+        const runs = entry?.searchSuggestionRenderer?.suggestion?.runs || [];
+        const text = runs.map((r) => r?.text || '').join('').trim();
+        if (!text) continue;
+        const key = text.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        suggestions.push(text);
+        if (suggestions.length >= 8) return { suggestions };
+      }
+    }
+  } catch (err) {
+    console.warn('[nativeYtClient] getSearchSuggestions error:', err?.message || err);
+  }
+
+  return { suggestions };
+}
+
+/**
  * Native Import Tracklist
  */
 export async function importTracklist(tracklist) {
@@ -1155,6 +1197,7 @@ export default {
   getProxySecret,
   setNativeProxySecretForTesting,
   search,
+  getSearchSuggestions,
   getHomeShelves,
   getArtist,
   getUpNext,

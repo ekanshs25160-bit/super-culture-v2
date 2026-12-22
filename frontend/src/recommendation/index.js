@@ -1204,6 +1204,125 @@ export function createRecommendationEngine({
     };
   }
 
+  async function getMagicShuffleCandidates({
+    seedTracks = [],
+    excludeVideoIds = [],
+    excludeSongKeys = [],
+    activeMood = 'unspecified',
+    limit = 10,
+    isOffline = false,
+  } = {}) {
+    await ensureInitialized();
+    const activeStorage = getActiveStorage();
+    const safeLimit = Math.max(1, Math.min(20, Math.floor(Number(limit) || 10)));
+    const resolvedMood = normalizeMood(activeMood);
+
+    const excludeVidSet = new Set(toStringArray(excludeVideoIds));
+    const excludeKeySet = new Set(toStringArray(excludeSongKeys));
+
+    // Pick up to 3 distinct-artist playable seeds from seedTracks
+    const chosenSeeds = [];
+    const usedArtists = new Set();
+    const usedSeedIds = new Set();
+
+    for (const track of Array.isArray(seedTracks) ? seedTracks : []) {
+      if (!track || chosenSeeds.length >= 3) break;
+      const vid = track.videoId || track.id;
+      if (!vid || typeof vid !== 'string' || vid.startsWith('csv-')) continue;
+      if (usedSeedIds.has(vid)) continue;
+      const built = buildSongKey(track);
+      const artistKey = built?.canonicalArtist || '';
+      if (artistKey && usedArtists.has(artistKey)) continue;
+      usedSeedIds.add(vid);
+      if (artistKey) usedArtists.add(artistKey);
+      chosenSeeds.push({
+        videoId: vid,
+        songKey: built?.songKey || `id::${vid}`,
+        title: track.title || 'Unknown Title',
+        artist: track.artist || 'Unknown Artist',
+        canonicalArtist: artistKey,
+      });
+    }
+
+    // Backfill if fewer than 3 distinct artists
+    if (chosenSeeds.length < 3) {
+      for (const track of Array.isArray(seedTracks) ? seedTracks : []) {
+        if (!track || chosenSeeds.length >= 3) break;
+        const vid = track.videoId || track.id;
+        if (!vid || typeof vid !== 'string' || vid.startsWith('csv-')) continue;
+        if (usedSeedIds.has(vid)) continue;
+        const built = buildSongKey(track);
+        usedSeedIds.add(vid);
+        chosenSeeds.push({
+          videoId: vid,
+          songKey: built?.songKey || `id::${vid}`,
+          title: track.title || 'Unknown Title',
+          artist: track.artist || 'Unknown Artist',
+          canonicalArtist: built?.canonicalArtist || '',
+        });
+      }
+    }
+
+    if (chosenSeeds.length === 0) {
+      return [];
+    }
+
+    const yt = getActiveYtAdapters();
+    const userEvents = await activeStorage.getEvents({ type: 'play' }).catch(() => []);
+    const gathered = await gatherCandidates({
+      profileSummary: {
+        topSeeds: chosenSeeds,
+        topArtists: [],
+        scriptWeights: {},
+        isColdStart: false,
+      },
+      likedTracks: latestLibrarySnapshot.likedTracks,
+      seedArtists: [],
+      userEvents: Array.isArray(userEvents) ? userEvents : [],
+      activeMood: resolvedMood,
+      includeSearchJobs: false,
+      storage: activeStorage,
+      fetchUpNext: yt?.fetchUpNext,
+      searchMusic: null,
+      forceRefresh: false,
+      isOffline: Boolean(isOffline),
+      nowFn,
+      sleepFn,
+      randomFn,
+    });
+
+    const filteredCandidates = (Array.isArray(gathered.candidates) ? gathered.candidates : []).filter((c) => {
+      const vid = c?.videoId || c?.id;
+      const key = c?.songKey || buildSongKey(c)?.songKey || '';
+      if (vid && excludeVidSet.has(String(vid))) return false;
+      if (key && excludeKeySet.has(key)) return false;
+      return true;
+    });
+
+    if (filteredCandidates.length === 0) {
+      return [];
+    }
+
+    const ranked = await rankCandidatesRpc({
+      candidates: filteredCandidates,
+      activeMood: resolvedMood,
+      limit: safeLimit,
+      maxPerArtist: 2,
+      explorationRatio: 0.25,
+      allowLiked: false,
+      excludeVideoIds: Array.from(excludeVidSet),
+      excludeSongKeys: Array.from(excludeKeySet),
+      now: nowFn(),
+    });
+
+    const items = Array.isArray(ranked?.madeForYou) ? ranked.madeForYou : [];
+    return items.slice(0, safeLimit).map((item) => ({
+      ...item,
+      _isMagicShuffle: true,
+      _recOrigin: 'magic_shuffle',
+    }));
+  }
+
   async function getAutoplayNext({
     rankedCandidates,
     excludeVideoIds = [],
@@ -1345,6 +1464,7 @@ export function createRecommendationEngine({
     getRecommendations,
     getClusterMixes,
     extendClusterMix,
+    getMagicShuffleCandidates,
     getAutoplayNext,
     runEvaluation,
     exportData,

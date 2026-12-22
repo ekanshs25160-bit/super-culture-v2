@@ -211,6 +211,50 @@ export const apiClient = {
       const res = await api.delete(`/library/playlists/${id}`);
       return res.data;
     },
+    updatePlaylist: async (playlistId, { name, description } = {}) => {
+      if (isStandaloneNative()) {
+        const playlists = JSON.parse(localStorage.getItem('super_culture_local_playlists') || '[]');
+        const target = playlists.find((p) => p.id === playlistId);
+        if (target) {
+          if (name !== undefined) target.name = String(name).trim();
+          if (description !== undefined) target.description = String(description);
+          target.updatedAt = new Date().toISOString();
+          localStorage.setItem('super_culture_local_playlists', JSON.stringify(playlists));
+        }
+        return { status: 'success', playlist: target || null };
+      }
+      const res = await api.patch(`/library/playlists/${playlistId}`, { name, description });
+      return res.data;
+    },
+    reorderPlaylistTracks: async (playlistId, videoIds = []) => {
+      if (isStandaloneNative()) {
+        const playlists = JSON.parse(localStorage.getItem('super_culture_local_playlists') || '[]');
+        const target = playlists.find((p) => p.id === playlistId);
+        if (target && Array.isArray(target.tracks)) {
+          const byId = new Map();
+          for (const t of target.tracks) {
+            const vid = String(t.videoId || t.id || '');
+            const list = byId.get(vid) || [];
+            list.push(t);
+            byId.set(vid, list);
+          }
+          const reordered = [];
+          for (const vid of videoIds) {
+            const bucket = byId.get(String(vid));
+            if (bucket && bucket.length > 0) reordered.push(bucket.shift());
+          }
+          for (const t of target.tracks) {
+            if (!reordered.includes(t)) reordered.push(t);
+          }
+          target.tracks = reordered;
+          target.updatedAt = new Date().toISOString();
+          localStorage.setItem('super_culture_local_playlists', JSON.stringify(playlists));
+        }
+        return { status: 'success', count: videoIds.length };
+      }
+      const res = await api.put(`/library/playlists/${playlistId}/tracks/reorder`, { videoIds });
+      return res.data;
+    },
     addTracksBatch: async (playlistId, tracks) => {
       if (isStandaloneNative()) {
         const playlists = JSON.parse(localStorage.getItem('super_culture_local_playlists') || '[]');
@@ -302,6 +346,15 @@ export const apiClient = {
         return await nativeYtClient.search(query, limit);
       }
       const res = await api.get(`/music/search?q=${encodeURIComponent(query)}&limit=${limit}`);
+      return res.data;
+    },
+    getSuggestions: async (query) => {
+      const trimmed = String(query || '').trim();
+      if (!trimmed) return { suggestions: [] };
+      if (isStandaloneNative()) {
+        return await nativeYtClient.getSearchSuggestions(trimmed);
+      }
+      const res = await api.get(`/music/suggestions?q=${encodeURIComponent(trimmed)}`);
       return res.data;
     },
     getArtist: async (name) => {

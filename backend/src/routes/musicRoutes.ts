@@ -7,6 +7,7 @@ const router = Router();
 const searchTracks = (req: any, res: any) => musicController.search(req, res);
 
 router.get('/search', searchTracks);
+router.get('/suggestions', tagsRateLimiter, (req, res) => musicController.getSearchSuggestions(req, res));
 router.get('/artist/:name', getArtist);
 router.post('/stream-url', streamRateLimiter, (req, res) => musicController.getStreamUrl(req, res));
 router.route('/stream/:videoId')

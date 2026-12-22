@@ -66,6 +66,35 @@ export class MusicController {
   }
 
   /**
+   * Search suggestions (Cached 10 min)
+   * GET /api/music/suggestions?q={query}
+   */
+  public async getSearchSuggestions(req: Request, res: Response): Promise<void> {
+    try {
+      const q = String(req.query.q || '').trim();
+      if (!q) {
+        res.json({ suggestions: [] });
+        return;
+      }
+
+      const normalizedQ = cacheService.normalizeQuery(q);
+      const cacheKey = `suggestions:${normalizedQ}`;
+      const { data, cached, stale } = await cacheService.getOrFetch(
+        cacheKey,
+        10 * 60 * 1000, // 10 minutes
+        () => ytService.getSearchSuggestions(q)
+      );
+
+      res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=1200');
+      res.setHeader('X-Cache', cached ? (stale ? 'STALE' : 'HIT') : 'MISS');
+      res.json({ suggestions: Array.isArray(data) ? data.slice(0, 8) : [] });
+    } catch (error: any) {
+      console.warn('[MusicController] getSearchSuggestions error:', error?.message || error);
+      res.json({ suggestions: [] });
+    }
+  }
+
+  /**
    * Fetch artist official discography (Cached 30 min, SWR)
    * GET /api/music/artist/:name
    */

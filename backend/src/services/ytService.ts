@@ -860,6 +860,47 @@ export class YouTubeService {
 
     return tracks;
   }
+
+  public async getSearchSuggestions(query: string): Promise<string[]> {
+    const trimmed = String(query || '').trim();
+    if (!trimmed) return [];
+
+    try {
+      const client = await this.getClient();
+      const raw: any = await client.music.getSearchSuggestions(trimmed);
+      const suggestions: string[] = [];
+      const seen = new Set<string>();
+
+      const pushText = (val: any) => {
+        const text = typeof val === 'string'
+          ? val.trim()
+          : typeof val?.text === 'string'
+          ? val.text.trim()
+          : typeof val?.toString === 'function' && val.toString() !== '[object Object]'
+          ? String(val.toString()).trim()
+          : '';
+        if (!text) return;
+        const key = text.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        suggestions.push(text);
+      };
+
+      const sections: any[] = Array.isArray(raw) ? raw : [];
+      for (const section of sections) {
+        const contents: any[] = Array.isArray(section?.contents) ? section.contents : [];
+        for (const item of contents) {
+          pushText(item?.suggestion?.text || item?.suggestion || item?.title?.text || item?.title);
+          if (suggestions.length >= 8) return suggestions;
+        }
+      }
+
+      return suggestions.slice(0, 8);
+    } catch (err: any) {
+      console.warn('[YouTubeService] getSearchSuggestions error:', err?.message || err);
+      return [];
+    }
+  }
 }
 
 export const ytService = new YouTubeService();

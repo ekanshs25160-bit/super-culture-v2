@@ -10,8 +10,9 @@ import {
   Shuffle,
   Repeat,
   ListMusic,
-  Volume2,
   Sparkles,
+  Loader2,
+  ThumbsDown,
 } from 'lucide-react';
 import CoverImage from '../shared/CoverImage';
 
@@ -22,6 +23,8 @@ export default function NowPlayingSheet({
   isPlaying,
   isAutoplayBlocked,
   isShuffle,
+  isMagicShuffle = false,
+  isMagicShuffleLoading = false,
   isRepeat,
   repeatMode = 'off',
   isLiked,
@@ -35,6 +38,8 @@ export default function NowPlayingSheet({
   onSkipNext,
   onSeek,
   onToggleShuffle,
+  onToggleMagicShuffle,
+  onRemoveMagicShuffleTrack,
   onToggleRepeat,
   onToggleLike,
   onSelectTrack,
@@ -216,12 +221,30 @@ export default function NowPlayingSheet({
                 <h2 className="text-base sm:text-lg md:text-xl font-bold text-[#F4F4F2] truncate select-text">
                   {currentTrack.title}
                 </h2>
-                <p className="text-xs sm:text-sm text-[#8A8A8E] truncate select-text mt-0.5">
-                  {currentTrack.artist}
-                </p>
+                <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
+                  <p className="text-xs sm:text-sm text-[#8A8A8E] truncate select-text">
+                    {currentTrack.artist}
+                  </p>
+                  {currentTrack._isMagicShuffle && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1ED760]/15 border border-[#1ED760]/30 text-[9px] font-medium text-[#1ED760] shrink-0">
+                      <Sparkles className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span>Magic Shuffle</span>
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {currentTrack._isMagicShuffle && typeof onRemoveMagicShuffleTrack === 'function' && (
+                  <button
+                    onClick={() => onRemoveMagicShuffleTrack(currentTrack.videoId || currentTrack.id)}
+                    aria-label="Not interested in this Magic Shuffle song"
+                    title="Not interested"
+                    className="min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] shrink-0 rounded-full bg-white/5 hover:bg-red-500/20 border border-white/10 flex items-center justify-center text-[#8A8A8E] hover:text-red-400 transition cursor-pointer active:scale-95"
+                  >
+                    <ThumbsDown className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   onClick={onToggleLike}
                   aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
@@ -269,20 +292,39 @@ export default function NowPlayingSheet({
           </div>
         </div>
 
-        {/* Primary Controls Row: Shuffle, Prev, Play/Pause, Next, Repeat */}
+        {/* Primary Controls Row: Shuffle, Magic Shuffle, Prev, Play/Pause, Next, Repeat */}
         <div className="flex items-center justify-between w-full mt-1.5 sm:mt-2 gap-1 sm:gap-2">
-          {/* Shuffle */}
-          <button
-            onClick={onToggleShuffle}
-            aria-label="Toggle shuffle"
-            className={`min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95 ${
-              isShuffle
-                ? 'text-[#1ED760]'
-                : 'text-[#8A8A8E] hover:text-white'
-            }`}
-          >
-            <Shuffle className="w-5 h-5" />
-          </button>
+          {/* Shuffle & Magic Shuffle */}
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              onClick={onToggleShuffle}
+              aria-label="Toggle shuffle"
+              className={`min-w-[36px] sm:min-w-[42px] min-h-[36px] sm:min-h-[42px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95 ${
+                isShuffle
+                  ? 'text-[#1ED760]'
+                  : 'text-[#8A8A8E] hover:text-white'
+              }`}
+            >
+              <Shuffle className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
+            {typeof onToggleMagicShuffle === 'function' && (
+              <button
+                onClick={onToggleMagicShuffle}
+                aria-label={isMagicShuffle ? 'Disable Magic Shuffle' : 'Enable Magic Shuffle'}
+                className={`min-w-[34px] sm:min-w-[38px] min-h-[34px] sm:min-h-[38px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95 ${
+                  isMagicShuffle
+                    ? 'text-[#1ED760] bg-[#1ED760]/15 border border-[#1ED760]/30'
+                    : 'text-[#8A8A8E] hover:text-white'
+                }`}
+              >
+                {isMagicShuffleLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                )}
+              </button>
+            )}
+          </div>
 
           {/* Skip Previous */}
           <button
