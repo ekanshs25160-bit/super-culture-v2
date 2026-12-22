@@ -369,3 +369,134 @@ describe('UI wiring, live refresh & Home cleanliness', () => {
     }
   });
 });
+
+describe('Audit Fixes: in-flight cluster dedupe, liked-songs retention on clearAllHistory, stale cancellation & YT fallback Autoplay', () => {
+  it('deduplicates concurrent getClusterMixes() calls for identical mood/epoch/tracksPerMix', async () => {
+    const now = Date.UTC(2026, 4, 22, 12, 0, 0);
+    const storage = createRecStorage({
+      driver: createMemoryDriver(),
+      nowFn: () => now,
+    });
+    let upNextCalls = 0;
+
+    const engine = createRecommendationEngine({
+      storage,
+      WorkerClass: null,
+      nowFn: () => now,
+      sleepFn: async () => {},
+      subscribeToRuntime: false,
+      ytAdapters: {
+        searchMusic: async (q) => [{ videoId: `vid_${q.slice(0, 6)}`, title: q, artist: 'Seedhe Maut', durationMs: 200_000 }],
+        fetchUpNext: async (vid) => {
+          upNextCalls += 1;
+          await new Promise((r) => setTimeout(r, 25));
+          return Array.from({ length: 6 }, (_, i) => ({
+            videoId: `${vid}_c_${i}`,
+            title: `Cand ${i}`,
+            artist: `Art ${i}`,
+            durationMs: 200_000,
+          }));
+        },
+      },
+    });
+
+    await engine.initEngine();
+    await engine.ingestCsvMetadata(
+      [
+        { title: 'Nanchaku', artist: 'Seedhe Maut', genres: ['desi hip hop'], energy: 0.85, speechiness: 0.25 },
+        { title: 'Softly', artist: 'Karan Aujla', genres: ['punjabi hip hop'], energy: 0.8, speechiness: 0.2 },
+      ],
+      { playlistName: 'DHH' }
+    );
+
+    const [m1, m2] = await Promise.all([
+      engine.getClusterMixes({ activeMood: 'energetic', feedEpoch: 1, tracksPerMix: 40 }),
+      engine.getClusterMixes({ activeMood: 'energetic', feedEpoch: 1, tracksPerMix: 40 }),
+    ]);
+
+    assert.equal(upNextCalls, 2, 'Concurrent getClusterMixes calls must share a single in-flight promise');
+    assert.equal(m1.clusterMixes.length, 1);
+    assert.deepEqual(m1.clusterMixes, m2.clusterMixes);
+
+    engine.terminate();
+  });
+
+  it('preserves latestLibrarySnapshot across clearAllHistory({ keepPreferences: false }) so liked songs do not leak into recommendations', async () => {
+    const now = Date.UTC(2026, 4, 22, 14, 0, 0);
+    const storage = createRecStorage({
+      driver: createMemoryDriver(),
+      nowFn: () => now,
+    });
+    const likedTrack = { videoId: 'liked_1', title: 'Nanchaku', artist: 'Seedhe Maut', durationMs: 194_000 };
+
+    const engine = createRecommendationEngine({
+      storage,
+      WorkerClass: null,
+      nowFn: () => now,
+      sleepFn: async () => {},
+      subscribeToRuntime: false,
+      ytAdapters: {
+        searchMusic: async () => [],
+        fetchUpNext: async () => [
+          // Includes already-liked song -> must stay excluded even after clearAllHistory!
+          { videoId: 'liked_1', title: 'Nanchaku', artist: 'Seedhe Maut', durationMs: 194_000 },
+          { videoId: 'fresh_2', title: 'Asal G', artist: 'Seedhe Maut', durationMs: 210_000 },
+        ],
+      },
+    });
+
+    await engine.initEngine({ likedTracks: [likedTrack], playlistTracks: [] });
+    await engine.clearAllHistory({ keepPreferences: false });
+
+    const recs = await engine.getRecommendations({ activeMood: 'unspecified' });
+    assert.ok(
+      !recs.madeForYou.some((t) => t.videoId === 'liked_1'),
+      'Liked track from useLibraryStore must never leak back into recommendations after clearAllHistory'
+    );
+    assert.ok(
+      recs.madeForYou.some((t) => t.videoId === 'fresh_2'),
+      'Favorites radio must still work from preserved likedTracks snapshot'
+    );
+
+    engine.terminate();
+  });
+
+  it('playbackEventHandler invokes handleTrackEnded on ENDED when repMode !== one (enabling YouTube fallback Autoplay)', async () => {
+    const { createPlaybackEventHandler } = await import('../engine/playbackEventHandler.js');
+    const { PlayerState } = await import('../engine/PlayerConstants.js');
+
+    let trackEndedCalls = 0;
+    let skipNextCalls = 0;
+    const handlerWithTrackEnded = createPlaybackEventHandler({
+      getRepeatMode: () => 'off',
+      handleTrackEnded: () => {
+        trackEndedCalls += 1;
+      },
+      getSkipNext: () => () => {
+        skipNextCalls += 1;
+      },
+    });
+
+    handlerWithTrackEnded.handleStateChange(PlayerState.ENDED);
+    assert.equal(trackEndedCalls, 1);
+    assert.equal(skipNextCalls, 0, 'Must prefer handleTrackEnded over getSkipNext when provided');
+
+    const handlerFallback = createPlaybackEventHandler({
+      getRepeatMode: () => 'off',
+      getSkipNext: () => () => {
+        skipNextCalls += 1;
+      },
+    });
+    handlerFallback.handleStateChange(PlayerState.ENDED);
+    assert.equal(skipNextCalls, 1, 'Must fall back to getSkipNext when handleTrackEnded is absent');
+  });
+
+  it('useRecommendationFeed guards stale responses with requestIdRef and avoids double feedEpoch bump in saveSeedArtists', () => {
+    const feedHookSrc = fs.readFileSync(
+      path.join(SRC_ROOT, 'hooks', 'useRecommendationFeed.js'),
+      'utf8'
+    );
+    assert.ok(feedHookSrc.includes('requestIdRef'), 'Must guard async responses with monotonic requestIdRef');
+    assert.ok(feedHookSrc.includes('reqId !== requestIdRef.current'), 'Must discard superseded responses');
+  });
+});

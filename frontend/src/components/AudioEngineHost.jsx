@@ -113,6 +113,7 @@ const AudioEngineHost = memo(function AudioEngineHost() {
       getSkipNext: () => skipNext,
       getSkipTrack: () => skipTrack,
       onTrackEnded: () => handleTrackEnded?.(),
+      handleTrackEnded: () => handleTrackEnded?.(),
       setIsPlaying,
       showToast,
       telemetry: getTelemetry(),

@@ -301,4 +301,241 @@ describe('Standalone Native Mobile Suite (Backend Turned OFF)', () => {
       Capacitor.getPlatform = origPlatform;
     }
   });
+
+  it('8. nativeYtClient.getUpNext prefers Related ("You might also like") browse songs and deduplicates seed/duplicate IDs', async () => {
+    const origIsNative = Capacitor.isNativePlatform;
+    const origFetch = globalThis.fetch;
+    Capacitor.isNativePlatform = () => false;
+
+    const postedUrls = [];
+    globalThis.fetch = async (url, options = {}) => {
+      const urlStr = String(url);
+      const body = JSON.parse(options.body || '{}');
+      postedUrls.push({ url: urlStr, body });
+
+      if (urlStr.includes('/youtubei/v1/next')) {
+        const payload = {
+          contents: {
+            singleColumnMusicWatchNextResultsRenderer: {
+              tabbedRenderer: {
+                watchNextTabbedResultsRenderer: {
+                  tabs: [
+                    {
+                      tabRenderer: {
+                        title: 'Up next',
+                        content: {
+                          musicQueueRenderer: {
+                            content: {
+                              playlistPanelRenderer: {
+                                contents: [
+                                  {
+                                    playlistPanelVideoRenderer: {
+                                      videoId: 'panel-fallback-1',
+                                      title: { runs: [{ text: 'Panel Song' }] },
+                                      shortBylineText: { runs: [{ text: 'Panel Artist' }] },
+                                      lengthText: { runs: [{ text: '3:10' }] },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                    {
+                      tabRenderer: {
+                        title: 'Related',
+                        endpoint: {
+                          browseEndpoint: {
+                            browseId: 'MPTRt_TEST_RELATED_123',
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+        return {
+          status: 200,
+          text: async () => JSON.stringify(payload),
+          headers: new Headers({ 'content-type': 'application/json' }),
+        };
+      }
+
+      if (urlStr.includes('/youtubei/v1/browse')) {
+        assert.equal(body.browseId, 'MPTRt_TEST_RELATED_123');
+        const makeResponsiveSong = (vid, title, artist) => ({
+          musicResponsiveListItemRenderer: {
+            playlistItemData: { videoId: vid },
+            flexColumns: [
+              {
+                musicResponsiveListItemFlexColumnRenderer: {
+                  text: { runs: [{ text: title }] },
+                },
+              },
+              {
+                musicResponsiveListItemFlexColumnRenderer: {
+                  text: { runs: [{ text: artist }, { text: ' • ' }, { text: '3:14' }] },
+                },
+              },
+            ],
+            thumbnail: {
+              musicThumbnailRenderer: {
+                thumbnail: {
+                  thumbnails: [{ url: `https://yt3.googleusercontent.com/${vid}=w120-h120` }],
+                },
+              },
+            },
+          },
+        });
+        const payload = {
+          contents: {
+            sectionListRenderer: {
+              contents: [
+                {
+                  musicCarouselShelfRenderer: {
+                    header: {
+                      musicCarouselShelfBasicHeaderRenderer: {
+                        title: { runs: [{ text: 'You might also like' }] },
+                      },
+                    },
+                    contents: [
+                      makeResponsiveSong('seed-vid', 'Seed Echo', 'Seedhe Maut'),
+                      makeResponsiveSong('rel-1', 'Gojira', 'Ikka'),
+                      makeResponsiveSong('rel-1', 'Gojira Dup', 'Ikka'),
+                      makeResponsiveSong('rel-2', 'TRAP PRAA', 'Raftaar'),
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        };
+        return {
+          status: 200,
+          text: async () => JSON.stringify(payload),
+          headers: new Headers({ 'content-type': 'application/json' }),
+        };
+      }
+
+      return { status: 404, text: async () => '{}' };
+    };
+
+    try {
+      const res = await nativeYtClient.getUpNext('seed-vid');
+      assert.equal(postedUrls.length, 2);
+      assert.deepEqual(
+        res.tracks.map((t) => t.videoId),
+        ['rel-1', 'rel-2'],
+        'Must return Related songs excluding seed and duplicate IDs instead of panel items'
+      );
+      assert.equal(res.tracks[0].title, 'Gojira');
+      assert.equal(res.tracks[0].artist, 'Ikka');
+    } finally {
+      Capacitor.isNativePlatform = origIsNative;
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('9. nativeYtClient.getUpNext falls back to queue panel when Related returns 0 tracks, and returns [] (not curated shelves) on empty/error', async () => {
+    const origIsNative = Capacitor.isNativePlatform;
+    const origFetch = globalThis.fetch;
+    Capacitor.isNativePlatform = () => false;
+
+    let mode = 'panel_fallback';
+    globalThis.fetch = async (url) => {
+      const urlStr = String(url);
+      if (mode === 'network_error') {
+        throw new Error('offline');
+      }
+      if (mode === 'empty_all') {
+        return {
+          status: 200,
+          text: async () => JSON.stringify({ contents: {} }),
+          headers: new Headers({ 'content-type': 'application/json' }),
+        };
+      }
+      if (urlStr.includes('/youtubei/v1/next')) {
+        const payload = {
+          contents: {
+            singleColumnMusicWatchNextResultsRenderer: {
+              tabbedRenderer: {
+                watchNextTabbedResultsRenderer: {
+                  tabs: [
+                    {
+                      tabRenderer: {
+                        title: 'Up next',
+                        content: {
+                          musicQueueRenderer: {
+                            content: {
+                              playlistPanelRenderer: {
+                                contents: [
+                                  {
+                                    playlistPanelVideoRenderer: {
+                                      videoId: 'seed-vid',
+                                      title: { runs: [{ text: 'Seed' }] },
+                                    },
+                                  },
+                                  {
+                                    playlistPanelVideoRenderer: {
+                                      videoId: 'panel-1',
+                                      title: { runs: [{ text: 'Asal G' }] },
+                                      shortBylineText: { runs: [{ text: 'Seedhe Maut • 3:40' }] },
+                                      lengthText: { runs: [{ text: '3:40' }] },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                    {
+                      tabRenderer: {
+                        title: 'Related',
+                        endpoint: { browseEndpoint: { browseId: 'MPTRt_EMPTY' } },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+        return {
+          status: 200,
+          text: async () => JSON.stringify(payload),
+          headers: new Headers({ 'content-type': 'application/json' }),
+        };
+      }
+      // Browse returns 0 songs -> triggers panel fallback
+      return {
+        status: 200,
+        text: async () => JSON.stringify({ contents: { sectionListRenderer: { contents: [] } } }),
+        headers: new Headers({ 'content-type': 'application/json' }),
+      };
+    };
+
+    try {
+      const panelRes = await nativeYtClient.getUpNext('seed-vid');
+      assert.deepEqual(panelRes.tracks.map((t) => t.videoId), ['panel-1']);
+      assert.equal(panelRes.tracks[0].title, 'Asal G');
+
+      mode = 'empty_all';
+      const emptyRes = await nativeYtClient.getUpNext('seed-vid');
+      assert.deepEqual(emptyRes.tracks, [], 'Must return [] on empty response instead of curated home shelves');
+
+      mode = 'network_error';
+      const errRes = await nativeYtClient.getUpNext('seed-vid');
+      assert.deepEqual(errRes.tracks, [], 'Must return [] on network error so candidates.js serves stale cache');
+    } finally {
+      Capacitor.isNativePlatform = origIsNative;
+      globalThis.fetch = origFetch;
+    }
+  });
 });

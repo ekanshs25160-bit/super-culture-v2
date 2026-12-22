@@ -77,6 +77,7 @@ export function useRecommendationFeed({
 
   const forceNextRefreshRef = useRef(false);
   const hasLoadedOnceRef = useRef(false);
+  const requestIdRef = useRef(0);
 
   const playlistTracks = useMemo(() => {
     if (!Array.isArray(playlists)) return [];
@@ -118,6 +119,7 @@ export function useRecommendationFeed({
   // 2. Fetch recommendations whenever mood or feedEpoch changes
   const fetchRecommendations = useCallback(
     async ({ epoch, forceRefresh = false } = {}) => {
+      const reqId = ++requestIdRef.current;
       const isInitial = !hasLoadedOnceRef.current;
       if (isInitial) {
         setLoading(true);
@@ -134,6 +136,7 @@ export function useRecommendationFeed({
         const savedSeeds = await activeStorage
           .getMeta('seedArtists', [])
           .catch(() => []);
+        if (reqId !== requestIdRef.current) return;
         setSeedArtistsState(Array.isArray(savedSeeds) ? savedSeeds : []);
 
         const res = await engine.getRecommendations({
@@ -145,6 +148,7 @@ export function useRecommendationFeed({
           forceRefresh,
           isOffline,
         });
+        if (reqId !== requestIdRef.current) return;
 
         const split = splitMadeForYouPool(
           res?.madeForYou || [],
@@ -161,11 +165,17 @@ export function useRecommendationFeed({
         setVariant(res?.variant || 'mood_blended');
         hasLoadedOnceRef.current = true;
       } catch (err) {
-        setError(err?.message || 'Unable to load recommendations');
+        if (reqId === requestIdRef.current) {
+          setError(err?.message || 'Unable to load recommendations');
+        }
       } finally {
-        setLoading(false);
-        setIsRefreshing(false);
+        if (reqId === requestIdRef.current) {
+          setLoading(false);
+          setIsRefreshing(false);
+        }
       }
+
+      if (reqId !== requestIdRef.current) return;
 
       if (typeof engine.getClusterMixes === 'function') {
         setMixesLoading(true);
@@ -178,6 +188,7 @@ export function useRecommendationFeed({
             forceRefresh,
             isOffline,
           });
+          if (reqId !== requestIdRef.current) return;
           setClusterMixes(
             Array.isArray(mixRes?.clusterMixes) ? mixRes.clusterMixes : []
           );
@@ -186,7 +197,9 @@ export function useRecommendationFeed({
         } catch {
           // Keep existing mixes cleanly if cluster refresh fails
         } finally {
-          setMixesLoading(false);
+          if (reqId === requestIdRef.current) {
+            setMixesLoading(false);
+          }
         }
       }
     },
@@ -402,9 +415,12 @@ export function useRecommendationFeed({
     async (artists) => {
       const saved = await engine.setSeedArtists(artists);
       setSeedArtistsState(saved);
-      forceNextRefreshRef.current = false;
-      setFeedEpoch((n) => n + 1);
-      notifyRecommendationFeedRefresh({ forceNetwork: false });
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        notifyRecommendationFeedRefresh({ forceNetwork: false });
+      } else {
+        forceNextRefreshRef.current = false;
+        setFeedEpoch((n) => n + 1);
+      }
       return saved;
     },
     [engine]

@@ -979,9 +979,20 @@ export async function getArtist(name, limit = 60) {
 }
 
 /**
- * Native Up Next lookup via https://music.youtube.com/youtubei/v1/next
+ * Native Up Next / Related lookup via https://music.youtube.com/youtubei/v1/next
+ * and https://music.youtube.com/youtubei/v1/browse ("You might also like").
+ *
+ * Mirrors backend `ytService.getUpNext()`:
+ * 1. Fetches `/youtubei/v1/next` to locate the Related tab's `browseEndpoint.browseId`,
+ *    then calls `/youtubei/v1/browse` to parse ~20 genuinely related songs.
+ * 2. Falls back to the `/next` queue `playlistPanelVideoRenderer` items only when Related
+ *    returns 0 tracks.
+ * 3. Returns `{ tracks: [] }` on empty/error (never injecting unrelated hardcoded home shelves)
+ *    so `candidates.js` can fall back cleanly to stale local cache.
  */
 export async function getUpNext(videoId) {
+  if (!videoId) return { tracks: [] };
+
   const tracks = [];
   const seenIds = new Set([videoId]);
 
@@ -998,13 +1009,90 @@ export async function getUpNext(videoId) {
       }
     );
 
-    const panelContents =
+    const tabs =
       res?.data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
-        ?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer
-        ?.content?.playlistPanelRenderer?.contents || [];
+        ?.watchNextTabbedResultsRenderer?.tabs || [];
+
+    // 1. Primary: Related tab -> /youtubei/v1/browse -> "You might also like" songs
+    const relatedTab = tabs.find(
+      (t) =>
+        /related/i.test(String(t?.tabRenderer?.title || '')) ||
+        t?.tabRenderer?.endpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
+          ?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_TRACK_RELATED'
+    );
+    const relatedBrowseId = relatedTab?.tabRenderer?.endpoint?.browseEndpoint?.browseId;
+
+    if (relatedBrowseId) {
+      try {
+        const browseRes = await httpPost(
+          'https://music.youtube.com/youtubei/v1/browse?prettyPrint=false',
+          YTM_HEADERS,
+          {
+            context: YTM_CONTEXT,
+            browseId: relatedBrowseId,
+          }
+        );
+
+        const sections =
+          browseRes?.data?.contents?.sectionListRenderer?.contents ||
+          browseRes?.data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer
+            ?.content?.sectionListRenderer?.contents ||
+          [];
+
+        const getSectionHeaderTitle = (sec) => {
+          const shelf = sec?.musicCarouselShelfRenderer || sec?.musicShelfRenderer;
+          const headerRuns =
+            shelf?.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs ||
+            shelf?.header?.musicShelfBasicHeaderRenderer?.title?.runs ||
+            shelf?.title?.runs ||
+            [];
+          return headerRuns.map((r) => r?.text || '').join('').trim();
+        };
+
+        const getSectionContents = (sec) =>
+          sec?.musicCarouselShelfRenderer?.contents ||
+          sec?.musicShelfRenderer?.contents ||
+          [];
+
+        const songSection =
+          sections.find((sec) => {
+            const title = getSectionHeaderTitle(sec);
+            return (
+              /you might also like|similar|related songs/i.test(title) &&
+              getSectionContents(sec).some((e) => Boolean(e?.musicResponsiveListItemRenderer))
+            );
+          }) ||
+          sections.find((sec) =>
+            getSectionContents(sec).some((e) => Boolean(e?.musicResponsiveListItemRenderer))
+          );
+
+        for (const entry of getSectionContents(songSection)) {
+          const renderer = entry?.musicResponsiveListItemRenderer;
+          if (!renderer) continue;
+          const parsed = parseMusicResponsiveTrack(renderer);
+          if (!parsed?.videoId || seenIds.has(parsed.videoId)) continue;
+          seenIds.add(parsed.videoId);
+          tracks.push(parsed);
+        }
+      } catch (browseErr) {
+        console.warn(
+          '[nativeYtClient] getUpNext related browse fallback:',
+          browseErr?.message || browseErr
+        );
+      }
+    }
+
+    if (tracks.length > 0) {
+      return { tracks };
+    }
+
+    // 2. Fallback: watch-next queue playlistPanelVideoRenderer items
+    const panelContents =
+      tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content?.playlistPanelRenderer
+        ?.contents || [];
 
     for (const item of panelContents) {
-      const p = item.playlistPanelVideoRenderer;
+      const p = item?.playlistPanelVideoRenderer;
       if (!p?.videoId || seenIds.has(p.videoId)) continue;
       seenIds.add(p.videoId);
 
@@ -1038,17 +1126,6 @@ export async function getUpNext(videoId) {
     }
   } catch (err) {
     console.warn('[nativeYtClient] getUpNext error:', err.message || err);
-  }
-
-  if (tracks.length === 0) {
-    const defaultShelves = getCuratedHomeShelves();
-    const allTracks = defaultShelves.shelves.flatMap((s) => s.items);
-    for (const t of allTracks) {
-      if (!seenIds.has(t.videoId)) {
-        seenIds.add(t.videoId);
-        tracks.push(t);
-      }
-    }
   }
 
   return { tracks };

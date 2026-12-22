@@ -23,7 +23,8 @@ export const ADAPTIVE_OVERRIDE_MIN_COMPLETIONS = 2;
 
 export const YT_MAX_CONCURRENCY = 2;
 export const YT_MIN_SPACING_MS = 350;
-export const YT_MAX_REQUESTS_PER_HOUR = 24;
+export const YT_MAX_REQUESTS_PER_HOUR = 36;
+export const MAX_YT_REQUESTS_PER_HOUR = YT_MAX_REQUESTS_PER_HOUR;
 export const YT_HOUR_WINDOW_MS = 3_600_000;
 export const YT_MAX_RETRIES = 2;
 export const YT_BASE_BACKOFF_MS = 2_000;
@@ -366,7 +367,7 @@ function classifyNetworkFailure(err) {
 
 /**
  * Manages outbound YouTube request concurrency (`<= 2`), inter-request spacing (`>= 350ms`),
- * hourly quota (`<= 24/hr`), jittered exponential backoff retries (`2s -> 4s -> 8s`),
+ * hourly quota (`<= 36/hr`), jittered exponential backoff retries (`2s -> 4s -> 8s`),
  * and 15–30 minute rate-limit cooldown persistence in `storage` (`meta.ytBudgetState`).
  */
 export function createYtBudgetManager({

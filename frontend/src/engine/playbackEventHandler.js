@@ -32,6 +32,7 @@ export const createPlaybackEventHandler = ({
   getSkipNext,
   getSkipTrack,
   onTrackEnded,
+  handleTrackEnded,
   setIsPlaying,
   showToast,
   onEngineFallback,
@@ -220,8 +221,12 @@ export const createPlaybackEventHandler = ({
           }
         } else {
           telemetry?.flush?.({ endedNaturally: true });
-          const skipNext = getSkipNext?.();
-          if (skipNext) skipNext();
+          if (typeof handleTrackEnded === 'function') {
+            handleTrackEnded(playerInstance);
+          } else {
+            const skipNext = getSkipNext?.();
+            if (skipNext) skipNext();
+          }
         }
         return;
       }

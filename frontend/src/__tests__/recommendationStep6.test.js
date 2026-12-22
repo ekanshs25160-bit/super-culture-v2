@@ -406,7 +406,7 @@ describe('Step 6: Candidate Generation, Filtering, Budgeting, Tags & End-to-End 
       assert.equal(res.candidates[0].videoId, 'cached-gem-1');
     });
 
-    it('enforces the 24 req/hour cap and offline mode (0 network calls, serves stale/cached data)', async () => {
+    it('enforces the 36 req/hour cap and offline mode (0 network calls, serves stale/cached data)', async () => {
       const clock = createVirtualClock();
       const storage = createRecStorage({
         driver: createMemoryDriver(),
@@ -430,10 +430,10 @@ describe('Step 6: Candidate Generation, Filtering, Budgeting, Tags & End-to-End 
       );
       clock.advanceMs(30 * 3_600_000);
 
-      // Simulate 24 requests already spent in the current hour window
+      // Simulate 36 requests already spent in the current hour window
       await storage.setMeta('ytBudgetState', {
         hourWindowStart: clock.nowFn() - 10 * 60_000,
-        requestCount: 24,
+        requestCount: 36,
         consecutiveFailures: 0,
         cooldownUntil: 0,
       });

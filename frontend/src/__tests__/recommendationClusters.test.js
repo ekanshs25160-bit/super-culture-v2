@@ -328,7 +328,7 @@ describe('isGeneratedMix: true feedback-loop guard', () => {
 });
 
 describe('2-hop extendClusterMix deduplication & YouTube budget cap', () => {
-  it('picks 2 unused tracks from mix.items, deduplicates results, and stops at 24 req/hr budget', async () => {
+  it('picks 2 unused tracks from mix.items, deduplicates results, and stops at 36 req/hr budget', async () => {
     const now = Date.UTC(2026, 4, 15, 10, 0, 0);
     const storage = createRecStorage({
       driver: createMemoryDriver(),
@@ -404,10 +404,10 @@ describe('2-hop extendClusterMix deduplication & YouTube budget cap', () => {
       'Hop 2 tracks must be deduplicated against existing mix items'
     );
 
-    // Exhaust hourly YT budget (24/24) and confirm budgetExhausted: true with 0 new network calls
+    // Exhaust hourly YT budget (36/36) and confirm budgetExhausted: true with 0 new network calls
     await storage.setMeta('ytBudgetState', {
       hourWindowStart: now,
-      requestCount: 24,
+      requestCount: 36,
       consecutiveFailures: 0,
       cooldownUntil: 0,
     });

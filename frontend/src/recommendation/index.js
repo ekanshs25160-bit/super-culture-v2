@@ -103,6 +103,7 @@ export function createRecommendationEngine({
   let defaultYtAdapters = null;
   let defaultTagAdapter = null;
   const inFlightRecs = new Map();
+  const inFlightClusterMixes = new Map();
   let lastRankedCandidates = [];
   let lastCandidatesBySeed = {};
 
@@ -765,8 +766,14 @@ export function createRecommendationEngine({
         : getEffectiveMood(getRuntimeMoodState(), now);
     const resolvedTimeBucket = activeTimeBucket || getTimeBucket(now);
     const safeEpoch = Number.isFinite(Number(feedEpoch)) ? Number(feedEpoch) : 0;
+    const flightKey = `${resolvedMood}::${safeEpoch}::${tracksPerMix}::${Boolean(forceRefresh)}`;
 
-    const activeStorage = getActiveStorage();
+    if (inFlightClusterMixes.has(flightKey)) {
+      return inFlightClusterMixes.get(flightKey);
+    }
+
+    const flightPromise = (async () => {
+      const activeStorage = getActiveStorage();
     const [abDayToggleEnabled, userEvents] = await Promise.all([
       activeStorage.getMeta('abDayToggleEnabled', true),
       activeStorage.getEvents(),
@@ -1038,6 +1045,12 @@ export function createRecommendationEngine({
       diagnostics,
       budgetExhausted,
     };
+    })().finally(() => {
+      inFlightClusterMixes.delete(flightKey);
+    });
+
+    inFlightClusterMixes.set(flightKey, flightPromise);
+    return flightPromise;
   }
 
   async function extendClusterMix({
@@ -1263,12 +1276,9 @@ export function createRecommendationEngine({
     await activeStorage.clearAllHistory({ keepPreferences });
 
     inFlightRecs.clear();
+    inFlightClusterMixes.clear();
     lastRankedCandidates = [];
     lastCandidatesBySeed = {};
-
-    if (!keepPreferences) {
-      latestLibrarySnapshot = { likedTracks: [], playlistTracks: [] };
-    }
 
     const retainedSeeds = keepPreferences
       ? await activeStorage.getMeta('seedArtists', [])
@@ -1278,6 +1288,8 @@ export function createRecommendationEngine({
       await sendRpc(WORKER_MESSAGE_TYPES.RESET_STATE, {
         keepPreferences,
         seedArtists: retainedSeeds,
+        likedTracks: latestLibrarySnapshot.likedTracks,
+        playlistTracks: latestLibrarySnapshot.playlistTracks,
         now: nowFn(),
       });
     }
@@ -1316,6 +1328,7 @@ export function createRecommendationEngine({
     isHydrated = false;
     inFlightInitPromise = null;
     inFlightRecs.clear();
+    inFlightClusterMixes.clear();
     lastRankedCandidates = [];
     lastCandidatesBySeed = {};
   }

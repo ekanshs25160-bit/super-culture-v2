@@ -88,6 +88,7 @@ const YouTubePlayer = memo(function YouTubePlayer() {
       getSkipNext: () => skipNext,
       getSkipTrack: () => skipTrack,
       onTrackEnded: () => handleTrackEnded?.(),
+      handleTrackEnded: () => handleTrackEnded?.(),
       setIsPlaying,
       showToast,
       telemetry: getTelemetry(),

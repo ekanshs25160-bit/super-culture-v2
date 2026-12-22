@@ -740,10 +740,20 @@ export function createRecommendationWorkerCore({
     profileCache.clear();
     hydratedDateKey = getLocalDateKey(currentNow);
 
+    if (Array.isArray(payload.likedTracks)) {
+      likedTracks = [...payload.likedTracks];
+    } else if (!keepPreferences) {
+      likedTracks = [];
+    }
+
+    if (Array.isArray(payload.playlistTracks)) {
+      playlistTracks = [...payload.playlistTracks];
+    } else if (!keepPreferences) {
+      playlistTracks = [];
+    }
+
     if (!keepPreferences) {
       seedArtists = [];
-      likedTracks = [];
-      playlistTracks = [];
       trackFeaturesMap = new Map();
     } else if (Array.isArray(payload.seedArtists)) {
       seedArtists = uniqueStrings(payload.seedArtists);
