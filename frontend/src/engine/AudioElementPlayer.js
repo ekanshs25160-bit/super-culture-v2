@@ -1,6 +1,9 @@
 import { PlayerState } from './PlayerConstants.js';
 import { apiClient, API_BASE } from '../services/api.js';
-import { getOfflineAudioBlob } from '../utils/indexedDbAudio.js';
+import { getOfflineAudioBlob, getStreamCacheBlob } from '../utils/indexedDbAudio.js';
+import { StreamProxy } from '../services/nativeYtClient.js';
+import { useUiStore } from '../store/useUiStore.js';
+import { Capacitor } from '@capacitor/core';
 
 // Signed stream tokens live 2h; keep preloaded URLs well inside that window
 const PRELOAD_MAX_AGE_MS = 90 * 60 * 1000;
@@ -229,6 +232,10 @@ export class AudioElementPlayer {
   async prepareTrack(videoId) {
     if (!videoId) return null;
 
+    if (useUiStore.getState()?.offlineModeEnabled) {
+      return null;
+    }
+
     const cached = this.urlCache.get(videoId);
     if (cached && Date.now() - cached.timestamp < 100 * 60 * 1000) {
       return cached.url;
@@ -274,18 +281,46 @@ export class AudioElementPlayer {
         let throttled = false;
         let reason = null;
 
-        // 1. Check IndexedDB first for offline audio blob
-        try {
-          const idbBlob = await getOfflineAudioBlob(videoId);
-          if (idbBlob && idbBlob.size > 0) {
-            url = URL.createObjectURL(idbBlob);
-            isBlob = true;
+        // 1. Check Android native durable/cached file first (LocalStreamProxy /local/<videoId>)
+        if (Capacitor.isNativePlatform() && typeof StreamProxy?.hasLocalDownload === 'function') {
+          try {
+            const localInfo = await StreamProxy.hasLocalDownload({ videoId });
+            if (localInfo?.exists && localInfo?.localUrl) {
+              url = localInfo.localUrl;
+              isBlob = false;
+            }
+          } catch {
+            // fall through to IndexedDB
           }
-        } catch (idbErr) {
-          void idbErr;
         }
 
-        // 2. Check Cache API as fallback
+        // 2. Check Web IndexedDB durable downloads
+        if (!url) {
+          try {
+            const idbBlob = await getOfflineAudioBlob(videoId);
+            if (idbBlob && idbBlob.size > 0) {
+              url = URL.createObjectURL(idbBlob);
+              isBlob = true;
+            }
+          } catch (idbErr) {
+            void idbErr;
+          }
+        }
+
+        // 3. Check Web IndexedDB LRU stream cache
+        if (!url) {
+          try {
+            const cachedBlob = await getStreamCacheBlob(videoId);
+            if (cachedBlob && cachedBlob.size > 0) {
+              url = URL.createObjectURL(cachedBlob);
+              isBlob = true;
+            }
+          } catch (cacheErr) {
+            void cacheErr;
+          }
+        }
+
+        // 4. Legacy Cache API fallback for older downloads
         if (!url && typeof caches !== 'undefined') {
           try {
             const cache = await caches.open('sc-offline-audio');
@@ -300,7 +335,11 @@ export class AudioElementPlayer {
           }
         }
 
+        // 5. Network stream (blocked when True Offline Mode is enabled)
         if (!url) {
+          if (useUiStore.getState()?.offlineModeEnabled) {
+            return null;
+          }
           const data = await apiClient.music.getStreamUrl(videoId, 'aac');
           const rawUrl = data?.url || (typeof data === 'string' ? data : '');
           url = resolveAudioUrl(rawUrl);
@@ -463,20 +502,49 @@ export class AudioElementPlayer {
 
     const loadTask = (async () => {
       try {
-        // 1. Check IndexedDB first for saved offline audio blob
+        // 1. Check Android native durable/cached file first (LocalStreamProxy /local/<videoId>)
         let offlineBlobUrl = null;
-        try {
-          const idbBlob = await getOfflineAudioBlob(videoId);
-          if (token !== this.loadToken) return;
-          if (idbBlob && idbBlob.size > 0) {
-            offlineBlobUrl = URL.createObjectURL(idbBlob);
-            this.currentBlobUrl = offlineBlobUrl;
+        if (Capacitor.isNativePlatform() && typeof StreamProxy?.hasLocalDownload === 'function') {
+          try {
+            const localInfo = await StreamProxy.hasLocalDownload({ videoId });
+            if (token !== this.loadToken) return;
+            if (localInfo?.exists && localInfo?.localUrl) {
+              offlineBlobUrl = localInfo.localUrl;
+            }
+          } catch {
+            // fall through to IndexedDB
           }
-        } catch (idbErr) {
-          void idbErr;
         }
 
-        // 2. Check offline Cache API as fallback
+        // 2. Check Web IndexedDB durable downloads
+        if (!offlineBlobUrl) {
+          try {
+            const idbBlob = await getOfflineAudioBlob(videoId);
+            if (token !== this.loadToken) return;
+            if (idbBlob && idbBlob.size > 0) {
+              offlineBlobUrl = URL.createObjectURL(idbBlob);
+              this.currentBlobUrl = offlineBlobUrl;
+            }
+          } catch (idbErr) {
+            void idbErr;
+          }
+        }
+
+        // 3. Check Web IndexedDB LRU stream cache
+        if (!offlineBlobUrl) {
+          try {
+            const cachedBlob = await getStreamCacheBlob(videoId);
+            if (token !== this.loadToken) return;
+            if (cachedBlob && cachedBlob.size > 0) {
+              offlineBlobUrl = URL.createObjectURL(cachedBlob);
+              this.currentBlobUrl = offlineBlobUrl;
+            }
+          } catch (cacheErr) {
+            void cacheErr;
+          }
+        }
+
+        // 4. Legacy offline Cache API fallback
         if (!offlineBlobUrl && typeof caches !== 'undefined') {
           try {
             const cache = await caches.open('sc-offline-audio');
@@ -500,7 +568,13 @@ export class AudioElementPlayer {
         let targetSrc = offlineBlobUrl;
         let isThrottled = false;
 
-        // 2. Check in-memory URL cache for instant screen-off transition
+        // 5. Block network calls when True Offline Mode is enabled
+        if (!targetSrc && useUiStore.getState()?.offlineModeEnabled) {
+          this.reportError(100, new Error('Offline Mode is enabled and this track is not cached locally'), videoId);
+          return;
+        }
+
+        // 6. Check in-memory URL cache for instant screen-off transition
         if (!targetSrc) {
           const cached = this.urlCache.get(videoId);
           if (cached && Date.now() - cached.timestamp < 100 * 60 * 1000) {
@@ -509,7 +583,7 @@ export class AudioElementPlayer {
           }
         }
 
-        // 3. Fallback to network request if not pre-cached
+        // 7. Fallback to network request if not pre-cached
         if (!targetSrc && !isThrottled) {
           targetSrc = await this.prepareTrack(videoId);
           if (token !== this.loadToken) return;

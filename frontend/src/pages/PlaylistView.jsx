@@ -15,6 +15,8 @@ import {
   ArrowUp,
   ArrowDown,
   GripVertical,
+  Download,
+  Loader2,
 } from 'lucide-react';
 import { PageHeader, TrackRow, CoverStack, EmptyState, ConfirmDialog } from '../components/shared';
 import { useAudio } from '../hooks/useAudio';
@@ -36,6 +38,8 @@ export default function PlaylistView() {
     deduplicatePlaylist,
     duplicatePlaylist,
     deletePlaylist,
+    downloadPlaylist,
+    downloadingIds,
   } = useLibraryStore();
 
   const isLikedSongs = playlistId === 'liked-songs';
@@ -204,6 +208,24 @@ export default function PlaylistView() {
       showToast('No tracks in this playlist yet');
     }
   };
+
+  const handleDownloadPlaylist = () => {
+    if (sortedTracks.length === 0) {
+      showToast('No tracks in this playlist yet');
+      return;
+    }
+    const added = downloadPlaylist(sortedTracks);
+    if (added > 0) {
+      showToast(`Queued ${added} track${added === 1 ? '' : 's'} for offline download`);
+    } else {
+      showToast('All tracks in this playlist are already downloaded or queued');
+    }
+  };
+
+  const playlistDownloadingCount = useMemo(() => {
+    if (!downloadingIds || sortedTracks.length === 0) return 0;
+    return sortedTracks.filter((t) => downloadingIds.has(t.videoId || t.id)).length;
+  }, [downloadingIds, sortedTracks]);
 
   const handleMagicShufflePlay = () => {
     if (displayedTracks.length > 0) {
@@ -406,6 +428,20 @@ export default function PlaylistView() {
               <Sparkles className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
               <Shuffle className="w-3 h-3" aria-hidden="true" />
               <span>Magic</span>
+            </button>
+
+            <button
+              onClick={handleDownloadPlaylist}
+              disabled={sortedTracks.length === 0}
+              aria-label={`Download ${title} for offline listening`}
+              className="sc-pill min-h-[36px] sm:min-h-[40px] px-3.5 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-40 border border-white/15 text-[#F4F4F2] text-xs font-medium flex items-center gap-1.5 transition cursor-pointer shrink-0"
+            >
+              {playlistDownloadingCount > 0 ? (
+                <Loader2 className="w-3.5 h-3.5 text-[#1ED760] animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
+              )}
+              <span>{playlistDownloadingCount > 0 ? `Saving (${playlistDownloadingCount})` : 'Download'}</span>
             </button>
 
             {/* Sort Selector Dropdown */}

@@ -3,8 +3,11 @@ package com.superculture.app
 import android.content.Context
 import android.util.Log
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -37,6 +40,78 @@ object LocalStreamProxy {
     @Volatile
     var secret: String = ""
         private set
+
+    @Volatile
+    var audioCacheMaxBytes: Long = 256L * 1024L * 1024L // 256 MB default
+
+    @Volatile
+    internal var testStorageRootDir: File? = null
+
+    private val safeVideoIdRegex = Regex("""^[A-Za-z0-9_-]{6,20}$""")
+
+    fun isSafeVideoId(videoId: String?): Boolean {
+        return !videoId.isNullOrEmpty() && safeVideoIdRegex.matches(videoId)
+    }
+
+    fun getDownloadsDir(context: Context? = appContext): File? {
+        val base = testStorageRootDir ?: context?.filesDir ?: return null
+        val dir = File(base, "downloads")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun getAudioCacheDir(context: Context? = appContext): File? {
+        val base = testStorageRootDir?.let { File(it, "cache") } ?: context?.cacheDir ?: return null
+        val dir = File(base, "audio_cache")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun findLocalAudioFile(videoId: String, context: Context? = appContext): File? {
+        if (!isSafeVideoId(videoId)) return null
+        getDownloadsDir(context)?.let { dir ->
+            val f = File(dir, "$videoId.m4a")
+            if (f.exists() && f.isFile && f.length() > 0L) return f
+        }
+        getAudioCacheDir(context)?.let { dir ->
+            val f = File(dir, "$videoId.m4a")
+            if (f.exists() && f.isFile && f.length() > 0L) {
+                f.setLastModified(System.currentTimeMillis())
+                return f
+            }
+        }
+        return null
+    }
+
+    fun hasLocalDownloadFile(videoId: String, context: Context? = appContext): Boolean {
+        if (!isSafeVideoId(videoId)) return false
+        val dir = getDownloadsDir(context) ?: return false
+        val f = File(dir, "$videoId.m4a")
+        return f.exists() && f.isFile && f.length() > 0L
+    }
+
+    /**
+     * Evicts least-recently-modified `.m4a` files in `audio_cache` until total size <= `maxBytes`.
+     * Never touches durable files in `downloads/`.
+     */
+    fun evictAudioCache(cacheDir: File, maxBytes: Long): Long {
+        if (!cacheDir.exists() || !cacheDir.isDirectory) return 0L
+        val files = cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".m4a") }
+            ?.sortedBy { it.lastModified() }
+            ?: return 0L
+
+        var totalBytes = files.sumOf { it.length() }
+        var evictedBytes = 0L
+        for (file in files) {
+            if (totalBytes <= maxBytes) break
+            val size = file.length()
+            if (file.delete()) {
+                totalBytes -= size
+                evictedBytes += size
+            }
+        }
+        return evictedBytes
+    }
 
     /**
      * Test-only seam: when set and it returns true for the requested upstream URI, the HTTPS /
@@ -145,6 +220,11 @@ object LocalStreamProxy {
                         "Content-Length: 0\r\n\r\n"
                 out.write(response.toByteArray(Charsets.ISO_8859_1))
                 out.flush()
+                return
+            }
+
+            if (fullPath.startsWith("/local/")) {
+                handleLocalFileRequest(client, method, fullPath, headers, origin, isAllowedOrigin)
                 return
             }
 
@@ -399,6 +479,126 @@ object LocalStreamProxy {
             }
 
             pos = chunkEnd + 1
+        }
+    }
+
+    private fun handleLocalFileRequest(
+        client: Socket,
+        method: String,
+        fullPath: String,
+        headers: Map<String, String>,
+        origin: String?,
+        isAllowedOrigin: Boolean
+    ) {
+        val out = client.getOutputStream()
+        val queryIdx = fullPath.indexOf('?')
+        val pathOnly = if (queryIdx >= 0) fullPath.substring(0, queryIdx) else fullPath
+        val queryString = if (queryIdx >= 0) fullPath.substring(queryIdx + 1) else ""
+        val rawVideoId = URLDecoder.decode(pathOnly.removePrefix("/local/"), "UTF-8")
+
+        var clientKey: String? = null
+        for (param in queryString.split("&")) {
+            val kv = param.split("=", limit = 2)
+            if (kv.size == 2) {
+                val k = URLDecoder.decode(kv[0], "UTF-8")
+                val v = URLDecoder.decode(kv[1], "UTF-8")
+                if (k == "k" || k == "token") clientKey = v
+            }
+        }
+
+        val currentSecret = secret
+        val isKeyValid = currentSecret.isNotEmpty() && clientKey != null &&
+                MessageDigest.isEqual(
+                    clientKey.toByteArray(Charsets.UTF_8),
+                    currentSecret.toByteArray(Charsets.UTF_8)
+                )
+
+        if (!isKeyValid) {
+            val response = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"
+            out.write(response.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+            return
+        }
+
+        if (!isSafeVideoId(rawVideoId)) {
+            val response = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+            out.write(response.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+            return
+        }
+
+        val file = findLocalAudioFile(rawVideoId, appContext)
+        if (file == null || !file.exists()) {
+            val response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+            out.write(response.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+            return
+        }
+
+        val total = file.length()
+        val clientRange = headers["range"]
+        val range = parseRange(clientRange)
+        var start = 0L
+        var reqEnd = total - 1L
+
+        if (range != null) {
+            if (range.first == null && range.second != null) {
+                start = maxOf(0L, total - range.second!!)
+            } else if (range.first != null) {
+                start = range.first!!
+                if (range.second != null) {
+                    reqEnd = minOf(range.second!!, total - 1L)
+                }
+            }
+        }
+
+        if (total <= 0L || start > total - 1L) {
+            val response = "HTTP/1.1 416 Range Not Satisfiable\r\n" +
+                    "Content-Range: bytes */$total\r\n" +
+                    "Content-Length: 0\r\n\r\n"
+            out.write(response.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+            return
+        }
+
+        val finalEnd = reqEnd
+        val contentLength = finalEnd - start + 1L
+        val isRange = clientRange != null && clientRange.startsWith("bytes=")
+        val statusLine = if (isRange) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
+
+        val headerBuilder = StringBuilder()
+        headerBuilder.append(statusLine).append("\r\n")
+        headerBuilder.append("Content-Type: audio/mp4\r\n")
+        headerBuilder.append("Accept-Ranges: bytes\r\n")
+        headerBuilder.append("Content-Length: ").append(contentLength).append("\r\n")
+        if (isRange) {
+            headerBuilder.append("Content-Range: bytes ")
+                .append(start).append("-").append(finalEnd).append("/").append(total).append("\r\n")
+        }
+        if (isAllowedOrigin && origin != null) {
+            headerBuilder.append("Access-Control-Allow-Origin: ").append(origin).append("\r\n")
+            headerBuilder.append("Vary: Origin\r\n")
+        }
+        headerBuilder.append("Cache-Control: private, no-store\r\n")
+        headerBuilder.append("Connection: close\r\n\r\n")
+
+        out.write(headerBuilder.toString().toByteArray(Charsets.ISO_8859_1))
+        out.flush()
+
+        if (method == "HEAD") return
+
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(start)
+            var remaining = contentLength
+            val buffer = ByteArray(16384)
+            while (remaining > 0L) {
+                val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                val read = raf.read(buffer, 0, toRead)
+                if (read == -1) break
+                out.write(buffer, 0, read)
+                remaining -= read.toLong()
+            }
+            out.flush()
         }
     }
 

@@ -11,6 +11,32 @@ import { syncRuntimeMoodState } from '../recommendation/runtime.js';
 
 let toastTimer = null;
 const ENGINE_STORAGE_KEY = 'super_culture_playback_engine';
+const OFFLINE_MODE_KEY = 'super_culture_offline_mode';
+const AUDIO_CACHE_MAX_BYTES_KEY = 'super_culture_audio_cache_max_bytes';
+const DEFAULT_AUDIO_CACHE_MAX_BYTES = 256 * 1024 * 1024; // 256 MB
+
+function readStoredBoolean(key, fallback = false) {
+  try {
+    if (typeof localStorage === 'undefined') return fallback;
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return raw === 'true';
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredNumber(key, fallback) {
+  try {
+    if (typeof localStorage === 'undefined') return fallback;
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export const useUiStore = create((set, get) => ({
   toastMessage: null,
@@ -21,6 +47,32 @@ export const useUiStore = create((set, get) => ({
   isMobileMenuOpen: false,
   isCsvImportOpen: false,
   featuresVersion: 0,
+  offlineModeEnabled: readStoredBoolean(OFFLINE_MODE_KEY, false),
+  audioCacheMaxBytes: readStoredNumber(AUDIO_CACHE_MAX_BYTES_KEY, DEFAULT_AUDIO_CACHE_MAX_BYTES),
+
+  setOfflineModeEnabled: (enabled) => {
+    const next = Boolean(enabled);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(OFFLINE_MODE_KEY, String(next));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    set({ offlineModeEnabled: next });
+  },
+
+  setAudioCacheMaxBytes: (bytes) => {
+    const safe = Math.max(0, Number(bytes) || 0);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(AUDIO_CACHE_MAX_BYTES_KEY, String(safe));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    set({ audioCacheMaxBytes: safe });
+  },
 
   // Mood TTL state hydrated from recommendation runtime
   moodState: createMoodState('unspecified'),

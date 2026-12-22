@@ -235,12 +235,61 @@ describe('Offline Downloads & Playlist Import Suite', () => {
   });
 
   describe('3. useLibraryStore Offline Download State Management', () => {
-    it('manages download status, saves to Cache API and updates downloadedTracks', async () => {
+    it('manages download status, saves single copy to IndexedDB (not Cache API) and updates downloadedTracks', async () => {
       const testTrack = {
         videoId: 'dl-test-789',
         title: 'Offline Master',
         artist: 'Producer X',
         duration: 220,
+      };
+
+      // Minimal in-memory IndexedDB mock
+      const idbStores = new Map();
+      const makeStore = (name) => {
+        if (!idbStores.has(name)) idbStores.set(name, new Map());
+        const map = idbStores.get(name);
+        return {
+          put: (rec) => {
+            const req = { result: rec.videoId, onsuccess: null, onerror: null };
+            map.set(rec.videoId, rec);
+            queueMicrotask(() => req.onsuccess?.());
+            return req;
+          },
+          get: (key) => {
+            const req = { result: map.get(key), onsuccess: null, onerror: null };
+            queueMicrotask(() => req.onsuccess?.());
+            return req;
+          },
+          delete: (key) => {
+            const req = { result: undefined, onsuccess: null, onerror: null };
+            map.delete(key);
+            queueMicrotask(() => req.onsuccess?.());
+            return req;
+          },
+        };
+      };
+      const fakeDb = {
+        objectStoreNames: { contains: () => true },
+        transaction: (names) => {
+          const tx = {
+            objectStore: (n) => makeStore(n),
+            oncomplete: null,
+            onerror: null,
+          };
+          void names;
+          queueMicrotask(() => tx.oncomplete?.());
+          return tx;
+        },
+      };
+      const originalIndexedDB = globalThis.indexedDB;
+      const { resetAudioDBForTests } = await import('../utils/indexedDbAudio.js');
+      resetAudioDBForTests();
+      globalThis.indexedDB = {
+        open: () => {
+          const req = { result: fakeDb, onupgradeneeded: null, onsuccess: null, onerror: null };
+          queueMicrotask(() => req.onsuccess?.({ target: { result: fakeDb } }));
+          return req;
+        },
       };
 
       // Mock apiClient.music.getStreamUrl
@@ -274,19 +323,21 @@ describe('Offline Downloads & Playlist Import Suite', () => {
         const list = useLibraryStore.getState().downloadedTracks;
         assert(list.some((t) => t.videoId === 'dl-test-789'));
 
-        // Verify cache entry
+        // Verify single durable copy in IndexedDB and NO duplicate write to Cache API
+        assert.equal(idbStores.get('superculture_offline_audio')?.has('dl-test-789'), true);
         const cache = await caches.open('sc-offline-audio');
         const cachedResponse = await cache.match('/offline-audio/dl-test-789');
-        assert(cachedResponse !== null);
+        assert.equal(cachedResponse, null);
 
         // Remove track
         await useLibraryStore.getState().removeDownloadedTrack('dl-test-789');
         assert.equal(useLibraryStore.getState().isDownloaded('dl-test-789'), false);
-        const cachedAfterDelete = await cache.match('/offline-audio/dl-test-789');
-        assert.equal(cachedAfterDelete, null);
+        assert.equal(idbStores.get('superculture_offline_audio')?.has('dl-test-789'), false);
       } finally {
         apiClient.music.getStreamUrl = originalGetStreamUrl;
         global.fetch = originalFetch;
+        globalThis.indexedDB = originalIndexedDB;
+        resetAudioDBForTests();
       }
     });
   });

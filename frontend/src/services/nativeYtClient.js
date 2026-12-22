@@ -1174,6 +1174,92 @@ export async function getSearchSuggestions(query) {
 }
 
 /**
+ * Native YouTube Music plain lyrics lookup via /next -> Lyrics tab -> /browse.
+ */
+export async function getLyrics(videoId, { title = '', artist = '', _allowSearchFallback = true } = {}) {
+  if (!videoId) return null;
+  try {
+    const res = await httpPost(
+      'https://music.youtube.com/youtubei/v1/next?prettyPrint=false',
+      YTM_HEADERS,
+      {
+        context: YTM_CONTEXT,
+        videoId,
+        isAudioOnly: true,
+      }
+    );
+
+    const tabs =
+      res?.data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+        ?.watchNextTabbedResultsRenderer?.tabs || [];
+
+    const lyricsTab = tabs.find(
+      (t) =>
+        t?.tabRenderer?.endpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
+          ?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_TRACK_LYRICS' ||
+        /lyrics/i.test(String(t?.tabRenderer?.title || ''))
+    );
+
+    const browseId = lyricsTab?.tabRenderer?.endpoint?.browseEndpoint?.browseId;
+    if (browseId) {
+      const browseRes = await httpPost(
+        'https://music.youtube.com/youtubei/v1/browse?prettyPrint=false',
+        YTM_HEADERS,
+        {
+          context: YTM_CONTEXT,
+          browseId,
+        }
+      );
+
+      const data = browseRes?.data || {};
+      const sections =
+        data?.contents?.sectionListRenderer?.contents ||
+        data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+          ?.sectionListRenderer?.contents ||
+        [];
+
+      const extractRuns = (shelf) => {
+        const desc = shelf?.description;
+        if (Array.isArray(desc?.runs)) {
+          return desc.runs.map((r) => r?.text || '').join('').trim();
+        }
+        if (typeof desc?.simpleText === 'string') return desc.simpleText.trim();
+        return '';
+      };
+
+      // Handle both sectionListRenderer nesting and a direct musicDescriptionShelfRenderer
+      const candidates = [
+        ...sections.map((sec) => sec?.musicDescriptionShelfRenderer),
+        data?.contents?.musicDescriptionShelfRenderer,
+      ];
+      for (const shelf of candidates) {
+        const text = extractRuns(shelf);
+        if (text) {
+          return { plainLyrics: text, source: 'ytmusic' };
+        }
+      }
+    }
+  } catch (err) {
+    console.debug('[nativeYtClient] getLyrics skipped:', err?.message || err);
+  }
+
+  // Fallback: if unofficial upload lacks a Lyrics tab, search once for the official song track
+  if (_allowSearchFallback && title && title.trim()) {
+    try {
+      const sr = await search(`${title} ${artist}`.trim(), 3);
+      const alt = sr?.tracks?.find((t) => t?.videoId && t.videoId !== videoId);
+      if (alt?.videoId) {
+        return await getLyrics(alt.videoId, { _allowSearchFallback: false });
+      }
+    } catch (searchErr) {
+      console.debug('[nativeYtClient] getLyrics search fallback skipped:', searchErr?.message || searchErr);
+    }
+  }
+
+  return null;
+}
+
+/**
  * Native Import Tracklist
  */
 export async function importTracklist(tracklist) {
@@ -1198,6 +1284,7 @@ export default {
   setNativeProxySecretForTesting,
   search,
   getSearchSuggestions,
+  getLyrics,
   getHomeShelves,
   getArtist,
   getUpNext,

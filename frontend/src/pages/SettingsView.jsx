@@ -1,6 +1,6 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Volume2, Shield, Smile, Trash2, Check, Copy, Radio, Download, Smartphone, RefreshCw } from 'lucide-react';
+import { Volume2, Shield, Smile, Trash2, Check, Copy, Radio, Download, Smartphone, RefreshCw, HardDrive, WifiOff } from 'lucide-react';
 import { PageHeader } from '../components/shared';
 import RecommendationsPrivacySection from '../components/recommendation/RecommendationsPrivacySection';
 import { AudioContext } from '../context/AudioContext';
@@ -9,6 +9,23 @@ import { useUiStore } from '../store/useUiStore';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { getGuestId } from '../services/api';
 import { APP_VERSION, GITHUB_REPO, checkForUpdate, openExternal } from '../services/updateService';
+import { getOfflineStorageStats, clearStreamCache } from '../utils/indexedDbAudio';
+import { StreamProxy } from '../services/nativeYtClient';
+
+const CACHE_SIZE_OPTIONS = [
+  { label: 'Off', bytes: 0 },
+  { label: '128 MB', bytes: 128 * 1024 * 1024 },
+  { label: '256 MB', bytes: 256 * 1024 * 1024 },
+  { label: '512 MB', bytes: 512 * 1024 * 1024 },
+  { label: '1 GB', bytes: 1024 * 1024 * 1024 },
+];
+
+function formatStorageBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 const PLAYBACK_ENGINES = [
   { id: 'Auto', label: 'Auto', desc: 'Background audio on mobile, YouTube on desktop' },
@@ -37,7 +54,68 @@ export default function SettingsView() {
     setPlaybackEngine,
     activeEngine,
     lastFallbackReason,
+    offlineModeEnabled,
+    setOfflineModeEnabled,
+    audioCacheMaxBytes,
+    setAudioCacheMaxBytes,
   } = useUiStore();
+  const [storageStats, setStorageStats] = useState({
+    downloadsBytes: 0,
+    downloadsCount: 0,
+    cacheBytes: 0,
+    cacheCount: 0,
+  });
+
+  const refreshStorageStats = async () => {
+    try {
+      if (Capacitor.isNativePlatform() && typeof StreamProxy?.getStorageStats === 'function') {
+        const s = await StreamProxy.getStorageStats();
+        if (s) {
+          setStorageStats({
+            downloadsBytes: Number(s.downloadsBytes) || 0,
+            downloadsCount: Number(s.downloadsCount) || 0,
+            cacheBytes: Number(s.cacheBytes) || 0,
+            cacheCount: Number(s.cacheCount) || 0,
+          });
+          return;
+        }
+      }
+      const ws = await getOfflineStorageStats();
+      if (ws) setStorageStats(ws);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    refreshStorageStats();
+  }, []);
+
+  const handleSelectCacheSize = async (bytes) => {
+    setAudioCacheMaxBytes(bytes);
+    if (Capacitor.isNativePlatform() && typeof StreamProxy?.setAudioCacheMaxBytes === 'function') {
+      try {
+        await StreamProxy.setAudioCacheMaxBytes({ maxBytes: bytes });
+      } catch {
+        // ignore
+      }
+    }
+    await refreshStorageStats();
+    showToast(`Auto stream cache set to ${bytes === 0 ? 'Off' : formatStorageBytes(bytes)}`);
+  };
+
+  const handleClearStreamCache = async () => {
+    if (Capacitor.isNativePlatform() && typeof StreamProxy?.clearAudioCache === 'function') {
+      try {
+        await StreamProxy.clearAudioCache();
+      } catch {
+        // ignore
+      }
+    }
+    await clearStreamCache();
+    await refreshStorageStats();
+    showToast('Cleared stream cache (durable downloads preserved)');
+  };
   const { canInstall, isIosSafari, isStandalone, promptInstall } = usePwaInstall();
 
   const [selectedQuality, setSelectedQuality] = useState('24bit');
@@ -327,6 +405,83 @@ export default function SettingsView() {
 
         {/* 3b. Recommendations & Privacy */}
         <RecommendationsPrivacySection />
+
+        {/* 3c. Offline & Storage (Two-Tier Downloads + LRU Cache) */}
+        <section className="sc-card p-4 rounded-2xl space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <HardDrive className="w-4 h-4 text-[#1ED760]" aria-hidden="true" />
+              <h2 className="text-xs font-semibold text-[#F4F4F2] uppercase tracking-wider">
+                Offline & Storage
+              </h2>
+            </div>
+            <span className="text-[10px] font-mono text-[#8A8A8E]">
+              {formatStorageBytes(storageStats.downloadsBytes)} saved · {formatStorageBytes(storageStats.cacheBytes)} cache
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.04] border border-white/10">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#F4F4F2] flex items-center gap-1.5">
+                <WifiOff className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
+                <span>True Offline Mode</span>
+              </p>
+              <p className="text-[11px] text-[#8A8A8E]">
+                Blocks network streams and lyrics lookups — plays only local downloads and cached audio.
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                const next = !offlineModeEnabled;
+                setOfflineModeEnabled(next);
+                showToast(next ? 'Offline Mode enabled' : 'Offline Mode disabled');
+              }}
+              aria-label="Toggle True Offline Mode"
+              className={`sc-pill px-3 py-1.5 text-xs font-semibold shrink-0 cursor-pointer transition ${
+                offlineModeEnabled
+                  ? '!bg-amber-400 !text-[#0B0B0C]'
+                  : 'bg-white/10 hover:bg-white/20 text-[#F4F4F2]'
+              }`}
+            >
+              {offlineModeEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <div>
+            <p className="text-xs text-[#F4F4F2] mb-2">Auto Stream Cache Limit (LRU)</p>
+            <div className="flex flex-wrap gap-1.5">
+              {CACHE_SIZE_OPTIONS.map((opt) => {
+                const active = audioCacheMaxBytes === opt.bytes;
+                return (
+                  <button
+                    key={opt.label}
+                    onClick={() => handleSelectCacheSize(opt.bytes)}
+                    className={`sc-pill px-3 py-1.5 text-xs transition cursor-pointer ${
+                      active
+                        ? '!bg-[#1ED760] !text-[#0B0B0C] font-semibold'
+                        : 'bg-white/5 hover:bg-white/15 text-[#F4F4F2] border border-white/10'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
+            <span className="text-[11px] text-[#8A8A8E]">
+              Durable downloads ({storageStats.downloadsCount} tracks) are never auto-evicted.
+            </span>
+            <button
+              onClick={handleClearStreamCache}
+              className="sc-pill px-3 py-1.5 bg-white/10 hover:bg-red-500/20 text-xs text-[#F4F4F2] hover:text-red-300 flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" aria-hidden="true" />
+              <span>Clear Cache</span>
+            </button>
+          </div>
+        </section>
 
         {/* 4. Vault Storage & Clear History */}
         <section className="sc-card p-4 rounded-2xl">

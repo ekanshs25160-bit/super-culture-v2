@@ -1,6 +1,6 @@
 import { useState, useContext, useEffect, useRef, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Search, Bell, Settings, Maximize2, Minimize2, Globe, Lock, Heart, ListMusic, X } from 'lucide-react';
+import { Search, Bell, Settings, Maximize2, Minimize2, Globe, Lock, Heart, ListMusic, X, WifiOff } from 'lucide-react';
 import { AudioContext } from '../context/AudioContext';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useUiStore } from '../store/useUiStore';
@@ -78,7 +78,7 @@ export default function TopBar() {
   const location = useLocation();
   const { privacyMode, setPrivacyMode, isAiDjActive, playTrack } = useContext(AudioContext);
   const { mode, setMode, likedSongs, playlists, downloadedTracks } = useLibraryStore();
-  const { isMobileMenuOpen, toggleMobileMenu } = useUiStore();
+  const { isMobileMenuOpen, toggleMobileMenu, offlineModeEnabled } = useUiStore();
 
   const navigate = useNavigate();
   const searchInputRef = useRef(null);
@@ -404,9 +404,17 @@ export default function TopBar() {
       </div>
 
       {/* Center Active Mode Pill (Desktop OLED Pill) */}
-      <div id="ai-status-banner" className="hidden xl:flex items-center gap-2.5 px-3.5 py-1.5 sc-pill shadow-[0_4px_20px_rgba(0,0,0,0.85)] shrink-0">
-        <span className="w-1.5 h-1.5 rounded-full bg-[#1ED760] glow-green-sm animate-pulse" aria-hidden="true" />
-        <TelemetryClock modeLabel={getTelemetryModeLabel()} />
+      <div className="hidden xl:flex items-center gap-2 shrink-0">
+        {offlineModeEnabled && (
+          <div className="flex items-center gap-1.5 px-3 py-1.5 sc-pill border border-amber-400/35 bg-amber-500/15 text-amber-200 shrink-0">
+            <WifiOff className="w-3 h-3" aria-hidden="true" />
+            <span className="meta-label text-[10px]">OFFLINE MODE</span>
+          </div>
+        )}
+        <div id="ai-status-banner" className="flex items-center gap-2.5 px-3.5 py-1.5 sc-pill shadow-[0_4px_20px_rgba(0,0,0,0.85)] shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#1ED760] glow-green-sm animate-pulse" aria-hidden="true" />
+          <TelemetryClock modeLabel={getTelemetryModeLabel()} />
+        </div>
       </div>
 
       {/* Right: Segmented Pill "Public | Private" + Utility Pill + Fullscreen */}

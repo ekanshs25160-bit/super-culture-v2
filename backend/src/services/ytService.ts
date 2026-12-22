@@ -901,6 +901,64 @@ export class YouTubeService {
       return [];
     }
   }
+
+  public async getLyrics(
+    videoId: string,
+    fallbackMeta?: { title?: string; artist?: string }
+  ): Promise<{ plainLyrics: string; source: 'ytmusic' } | null> {
+    const cleanId = String(videoId || '').trim();
+    if (!cleanId) return null;
+
+    const extractText = (res: any): string => {
+      const desc: any = res?.description;
+      if (typeof desc?.text === 'string' && desc.text.trim()) {
+        return desc.text.trim();
+      }
+      if (Array.isArray(desc?.runs)) {
+        return desc.runs.map((r: any) => r?.text || '').join('').trim();
+      }
+      if (typeof desc?.toString === 'function') {
+        const s = String(desc.toString()).trim();
+        return s === '[object Object]' ? '' : s;
+      }
+      return '';
+    };
+
+    let client: any = null;
+    try {
+      client = await this.getClient();
+      if (typeof client?.music?.getLyrics === 'function') {
+        const res: any = await client.music.getLyrics(cleanId);
+        const text = extractText(res);
+        if (text) {
+          return { plainLyrics: text, source: 'ytmusic' };
+        }
+      }
+    } catch (err: any) {
+      console.debug('[YouTubeService] getLyrics unavailable:', err?.message || err);
+    }
+
+    // Fallback: if unofficial upload lacks a Lyrics tab, search once for the official song track
+    const fallbackTitle = String(fallbackMeta?.title || '').trim();
+    if (fallbackTitle && client && typeof client?.music?.search === 'function' && typeof client?.music?.getLyrics === 'function') {
+      try {
+        const q = `${fallbackTitle} ${String(fallbackMeta?.artist || '').trim()}`.trim();
+        const searchRes = await this.search(q, 3);
+        const alt = searchRes?.tracks?.find((t) => t?.videoId && t.videoId !== cleanId);
+        if (alt?.videoId) {
+          const altRes: any = await client.music.getLyrics(alt.videoId);
+          const altText = extractText(altRes);
+          if (altText) {
+            return { plainLyrics: altText, source: 'ytmusic' };
+          }
+        }
+      } catch (err: any) {
+        console.debug('[YouTubeService] getLyrics search fallback unavailable:', err?.message || err);
+      }
+    }
+
+    return null;
+  }
 }
 
 export const ytService = new YouTubeService();

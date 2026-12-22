@@ -1,6 +1,6 @@
 import { useContext, useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Heart, Plus, Play, Pause, Sparkles, ThumbsDown } from 'lucide-react';
+import { Heart, Plus, Play, Pause, Sparkles, ThumbsDown, Mic2 } from 'lucide-react';
 import { AudioContext, AudioProgressContext } from '../context/AudioContext';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useUiStore } from '../store/useUiStore';
@@ -9,6 +9,7 @@ import PlayerTransport from './player/PlayerTransport';
 import PlayerUtilities from './player/PlayerUtilities';
 import PlayerTray from './player/PlayerTray';
 import NowPlayingSheet from './player/NowPlayingSheet';
+import LyricsPanel from './player/LyricsPanel';
 import CoverImage from './shared/CoverImage';
 
 const formatTime = (sec) => {
@@ -40,6 +41,8 @@ export default function PlayerBar() {
   const [serverUpNext, setServerUpNext] = useState(null);
   const [isTrayOpen, setIsTrayOpen] = useState(false);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
+  const [openSheetToLyrics, setOpenSheetToLyrics] = useState(false);
+  const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const lastLoggedRef = useRef(null);
 
   // Close tray on click outside
@@ -231,6 +234,19 @@ export default function PlayerBar() {
             >
               {currentTrack && (
                 <button
+                  onClick={() => {
+                    setOpenSheetToLyrics(true);
+                    setIsSheetOpen(true);
+                  }}
+                  aria-label="Open synced lyrics"
+                  className="min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95 text-[#8A8A8E] hover:text-[#1ED760]"
+                >
+                  <Mic2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+
+              {currentTrack && (
+                <button
                   onClick={handleLikeClick}
                   aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
                   className={`min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer active:scale-95 ${
@@ -388,16 +404,32 @@ export default function PlayerBar() {
                 volumePct={volumePct}
                 onNextClick={handleNextClick}
                 onVolumeClick={handleVolumeClick}
+                isLyricsOpen={isLyricsOpen}
+                onToggleLyrics={() => setIsLyricsOpen((prev) => !prev)}
               />
             </div>
           </div>
         </div>
       </footer>
 
+      {/* Desktop Slide-Over Synced Lyrics Panel */}
+      {isLyricsOpen && (
+        <aside
+          aria-label="Synced lyrics"
+          className="hidden md:flex fixed top-16 right-4 bottom-24 w-[360px] max-w-[90vw] z-50 rounded-3xl bg-[#111114]/96 border border-white/15 shadow-2xl p-4 flex-col min-h-0"
+        >
+          <LyricsPanel onClose={() => setIsLyricsOpen(false)} />
+        </aside>
+      )}
+
       {/* Full-screen Now-Playing Sheet for Mobile */}
       <NowPlayingSheet
         isOpen={isSheetOpen}
-        onClose={() => setIsSheetOpen(false)}
+        initialShowLyrics={openSheetToLyrics}
+        onClose={() => {
+          setIsSheetOpen(false);
+          setOpenSheetToLyrics(false);
+        }}
         currentTrack={currentTrack}
         isPlaying={isPlaying}
         isAutoplayBlocked={isAutoplayBlocked}

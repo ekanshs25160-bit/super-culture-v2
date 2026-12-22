@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   ChevronDown,
   Heart,
@@ -15,9 +15,11 @@ import {
   ThumbsDown,
 } from 'lucide-react';
 import CoverImage from '../shared/CoverImage';
+import LyricsPanel from './LyricsPanel';
 
 export default function NowPlayingSheet({
   isOpen,
+  initialShowLyrics = false,
   onClose,
   currentTrack,
   isPlaying,
@@ -46,6 +48,14 @@ export default function NowPlayingSheet({
   onAddToPlaylist,
 }) {
   const [showQueue, setShowQueue] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(false);
+
+  useEffect(() => {
+    if (isOpen && initialShowLyrics) {
+      setShowLyrics(true);
+      setShowQueue(false);
+    }
+  }, [isOpen, initialShowLyrics]);
   const [dragOffset, setDragOffset] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const startYRef = useRef(0);
@@ -56,6 +66,7 @@ export default function NowPlayingSheet({
     setDragOffset(0);
     setIsDragging(false);
     setShowQueue(false);
+    setShowLyrics(false);
     onClose();
   };
 
@@ -126,18 +137,32 @@ export default function NowPlayingSheet({
             <ChevronDown className="w-6 h-6" />
           </button>
 
-          <div className="text-center min-w-0 flex-1 px-1 sm:px-2">
-            <span className="meta-label text-[10px] text-[#1ED760] tracking-widest flex items-center justify-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#1ED760] animate-pulse" />
-              NOW PLAYING
-            </span>
-            <p className="text-xs text-[#8A8A8E] truncate max-w-[200px] mx-auto">
-              {showQueue ? 'Upcoming Queue' : (currentTrack.artist || 'Super Culture')}
+          <div className="text-center min-w-0 flex-1 px-1 sm:px-2 flex flex-col items-center">
+            <div className="inline-flex items-center p-0.5 rounded-full bg-white/10 border border-white/10">
+              <button
+                onClick={() => { setShowLyrics(false); setShowQueue(false); }}
+                className={`px-3 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider transition cursor-pointer ${
+                  !showLyrics ? 'bg-[#F4F4F2] text-[#0B0B0C]' : 'text-[#8A8A8E] hover:text-white'
+                }`}
+              >
+                Player
+              </button>
+              <button
+                onClick={() => { setShowLyrics(true); setShowQueue(false); }}
+                className={`px-3 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider transition cursor-pointer ${
+                  showLyrics ? 'bg-[#F4F4F2] text-[#0B0B0C]' : 'text-[#8A8A8E] hover:text-white'
+                }`}
+              >
+                Lyrics
+              </button>
+            </div>
+            <p className="text-[11px] text-[#8A8A8E] truncate max-w-[200px] mx-auto mt-1">
+              {showQueue ? 'Upcoming Queue' : showLyrics ? currentTrack.title : (currentTrack.artist || 'Super Culture')}
             </p>
           </div>
 
           <button
-            onClick={() => setShowQueue((prev) => !prev)}
+            onClick={() => { setShowQueue((prev) => !prev); setShowLyrics(false); }}
             aria-label={showQueue ? 'Show album artwork' : 'Show track queue'}
             className={`min-w-[40px] sm:min-w-[44px] min-h-[40px] sm:min-h-[44px] shrink-0 rounded-full flex items-center justify-center transition cursor-pointer ${
               showQueue
@@ -150,10 +175,22 @@ export default function NowPlayingSheet({
         </div>
       </div>
 
-      {/* 2. Main Middle Canvas (Album Art or Queue List) */}
+      {/* 2. Main Middle Canvas (Album Art, Queue List, or Synced Lyrics) */}
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-4 w-full max-w-md mx-auto overflow-hidden">
-        {showQueue ? (
-          <div className="w-full h-full flex flex-col min-h-0 bg-white/[0.03] border border-white/10 rounded-3xl p-4">
+        {showLyrics ? (
+          <div
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            className="w-full h-full flex flex-col min-h-0 bg-white/[0.03] border border-white/10 rounded-3xl p-4"
+          >
+            <LyricsPanel compact={true} />
+          </div>
+        ) : showQueue ? (
+          <div
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            className="w-full h-full flex flex-col min-h-0 bg-white/[0.03] border border-white/10 rounded-3xl p-4"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
               <span className="meta-label text-[10px] text-[#F4F4F2]">UP NEXT IN QUEUE</span>
               <span className="text-[10px] text-[#8A8A8E] font-mono">{queue?.length || 0} tracks</span>

@@ -15,6 +15,8 @@ router.route('/stream/:videoId')
   .head(streamRateLimiter, (req, res) => musicController.stream(req, res));
 router.get('/up-next/:videoId', (req, res) => musicController.getUpNext(req, res));
 router.get('/tags', tagsRateLimiter, (req, res) => musicController.getTrackTags(req, res));
+router.get('/lyrics/search', tagsRateLimiter, (req, res) => musicController.searchLyrics(req, res));
+router.get('/lyrics', tagsRateLimiter, (req, res) => musicController.getLyrics(req, res));
 router.get('/home-shelves', (req, res) => musicController.getHomeShelves(req, res));
 router.post('/import', (req, res) => musicController.importTracklist(req, res));
 

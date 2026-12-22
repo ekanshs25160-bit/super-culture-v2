@@ -5,6 +5,7 @@ import { serveChunked } from '../services/chunkedProxy.js';
 import { cacheService, CacheService } from '../services/cacheService.js';
 import { createStreamToken, verifyStreamToken } from '../services/tokenService.js';
 import { TrackMeta, StreamEntry } from '../types/index.js';
+import { resolveLyrics } from '../services/lyricsResolver.js';
 
 export const SELFTEST_VIDEO_ID = 'dQw4w9WgXcQ';
 export const MUSICBRAINZ_USER_AGENT =
@@ -695,6 +696,102 @@ export class MusicController {
     } catch (error: any) {
       console.warn('[MusicController] getTrackTags error:', error.message || error);
       res.json({ tags: [] });
+    }
+  }
+
+  /**
+   * Fetch synced/plain lyrics: LRCLIB 3-step chain (sanitized title/artist) with YouTube Music fallback.
+   * GET /api/music/lyrics?videoId=...&title=...&artist=...&album=...&duration=...
+   */
+  public async getLyrics(req: Request, res: Response): Promise<void> {
+    try {
+      const videoId = String(req.query.videoId || '').trim();
+      const title = String(req.query.title || '').trim();
+      const artist = String(req.query.artist || '').trim();
+      const duration = Number(req.query.duration) || 0;
+      const forceRefresh = String(req.query.refresh || '') === '1';
+
+      if (!videoId && !title) {
+        res.status(400).json({ error: 'videoId or title query parameter is required' });
+        return;
+      }
+
+      const cacheKey = `lyrics:${cacheService.normalizeQuery(`${videoId}::${artist}::${title}`)}`;
+      if (!forceRefresh) {
+        const cachedPayload = cacheService.get<any>(cacheKey);
+        if (cachedPayload) {
+          res.setHeader('X-Cache', 'HIT');
+          res.json(cachedPayload);
+          return;
+        }
+      }
+
+      const { payload, cacheable } = await resolveLyrics({ videoId, title, artist, duration, forceRefresh });
+      const hasLyrics = Boolean(payload.syncedLyrics || payload.plainLyrics || payload.instrumental);
+
+      if (cacheable) {
+        // Hits cached 24h; legitimate misses only 10 minutes. Failures are never cached.
+        cacheService.set(cacheKey, payload, hasLyrics ? 24 * 60 * 60 * 1000 : 10 * 60 * 1000);
+      }
+      res.setHeader('X-Cache', 'MISS');
+      res.json(payload);
+    } catch (error: any) {
+      console.warn('[MusicController] getLyrics error:', error?.message || error);
+      res.status(500).json({ error: 'Failed to load lyrics' });
+    }
+  }
+
+  /**
+   * Search alternate lyric matches on LRCLIB for "Wrong lyrics?" picker.
+   * GET /api/music/lyrics/search?q=...
+   */
+  public async searchLyrics(req: Request, res: Response): Promise<void> {
+    try {
+      const q = String(req.query.q || '').trim();
+      if (!q) {
+        res.json({ results: [] });
+        return;
+      }
+
+      const cacheKey = `lyrics-search:${cacheService.normalizeQuery(q)}`;
+      const cached = cacheService.get<any>(cacheKey);
+      if (cached) {
+        res.setHeader('X-Cache', 'HIT');
+        res.json(cached);
+        return;
+      }
+
+      const searchRes = await axios.get('https://lrclib.net/api/search', {
+        params: { q },
+        headers: {
+          'User-Agent': MUSICBRAINZ_USER_AGENT,
+          Accept: 'application/json',
+        },
+        timeout: 3500,
+        validateStatus: () => true,
+      });
+
+      const items =
+        searchRes.status === 200 && Array.isArray(searchRes.data)
+          ? searchRes.data.slice(0, 12).map((d: any) => ({
+              id: d.id,
+              trackName: d.trackName || d.name || '',
+              artistName: d.artistName || '',
+              albumName: d.albumName || '',
+              duration: Number(d.duration) || 0,
+              instrumental: Boolean(d.instrumental),
+              synced: Boolean(d.syncedLyrics),
+              syncedLyrics: d.syncedLyrics || null,
+              plainLyrics: d.plainLyrics || null,
+            }))
+          : [];
+
+      const payload = { results: items };
+      cacheService.set(cacheKey, payload, 10 * 60 * 1000);
+      res.json(payload);
+    } catch (error: any) {
+      console.warn('[MusicController] searchLyrics error:', error?.message || error);
+      res.json({ results: [] });
     }
   }
 }

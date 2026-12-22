@@ -371,6 +371,26 @@ export const apiClient = {
       const res = await api.get(`/music/up-next/${videoId}`);
       return res.data;
     },
+    getLyrics: async ({ videoId, title, artist, album, duration, refresh } = {}) => {
+      if (isStandaloneNative()) {
+        return await nativeYtClient.getLyrics(videoId);
+      }
+      const params = new URLSearchParams();
+      if (videoId) params.set('videoId', videoId);
+      if (title) params.set('title', title);
+      if (artist) params.set('artist', artist);
+      if (album) params.set('album', album);
+      if (duration > 0) params.set('duration', String(Math.round(duration)));
+      if (refresh) params.set('refresh', '1');
+      const res = await api.get(`/music/lyrics?${params.toString()}`);
+      return res.data;
+    },
+    searchLyrics: async (query) => {
+      const trimmed = String(query || '').trim();
+      if (!trimmed) return { results: [] };
+      const res = await api.get(`/music/lyrics/search?q=${encodeURIComponent(trimmed)}`);
+      return res.data;
+    },
     importTracklist: async (tracklist) => {
       if (isStandaloneNative()) {
         return await nativeYtClient.importTracklist(tracklist);

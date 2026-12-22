@@ -10,16 +10,41 @@ import {
   loadDownloadedTracks,
   saveDownloadedTracks,
 } from './libraryHelpers.js';
+import { Capacitor } from '@capacitor/core';
 import {
   saveOfflineAudioBlob,
   deleteOfflineAudioBlob,
+  saveOfflineArtworkBlob,
+  clearOfflineAudioDB,
 } from '../utils/indexedDbAudio.js';
+import { createDownloadQueue } from '../utils/downloadQueue.js';
+import { StreamProxy } from '../services/nativeYtClient.js';
+import { fetchLyricsForCurrentTrack } from '../services/lyricsClient.js';
 import { useUiStore } from './useUiStore.js';
 import { recordLibraryFeedback } from '../recommendation/runtime.js';
 import { recommendationEngine } from '../recommendation/index.js';
 import { buildSongKey } from '../recommendation/normalize.js';
 
 const GENERATED_MIX_META_KEY = 'superculture_generated_mix_meta_v1';
+
+let sharedDownloadQueue = null;
+function getSharedDownloadQueue(get, set) {
+  if (!sharedDownloadQueue) {
+    sharedDownloadQueue = createDownloadQueue({
+      concurrency: 2,
+      worker: (track, { reportProgress }) => get().downloadTrack(track, { reportProgress }),
+      onCancel: (videoId) => {
+        if (Capacitor.isNativePlatform() && typeof StreamProxy?.cancelDownload === 'function') {
+          StreamProxy.cancelDownload({ videoId }).catch(() => {});
+        }
+      },
+      onUpdate: (snapshot) => {
+        set({ downloadQueueState: snapshot });
+      },
+    });
+  }
+  return sharedDownloadQueue;
+}
 
 function loadGeneratedMixMetaMap() {
   try {
@@ -84,6 +109,8 @@ export const useLibraryStore = create((set, get) => ({
   followedArtists: loadFollowedArtists(),
   downloadedTracks: loadDownloadedTracks(),
   downloadingIds: new Set(),
+  downloadProgressMap: {},
+  downloadQueueState: {},
   mood: MOODS_LIST[0],
   mode: 'public',
   loading: false,
@@ -614,62 +641,86 @@ export const useLibraryStore = create((set, get) => ({
     });
   },
 
-  downloadTrack: async (track) => {
+  downloadTrack: async (track, { reportProgress } = {}) => {
     if (!track) return false;
     const videoId = track.videoId || track.id;
     if (!videoId) return false;
     if (get().isDownloaded(videoId)) return true;
 
+    if (useUiStore.getState().offlineModeEnabled) {
+      set({ error: 'Disable Offline Mode to download new tracks' });
+      return false;
+    }
+
     const currentDownloading = new Set(get().downloadingIds);
     currentDownloading.add(videoId);
-    set({ downloadingIds: currentDownloading });
+    set({
+      downloadingIds: currentDownloading,
+      downloadProgressMap: { ...get().downloadProgressMap, [videoId]: 0 },
+    });
 
+    let progressHandle = null;
     try {
-      // 1. Fetch signed stream URL from backend
-      const { url } = await apiClient.music.getStreamUrl(videoId, 'aac');
-      const fullAudioUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
+      const updatePct = (pct) => {
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+        set({
+          downloadProgressMap: { ...get().downloadProgressMap, [videoId]: clamped },
+        });
+        reportProgress?.(clamped);
+      };
 
-      // 2. Fetch binary audio stream data
-      const audioRes = await fetch(fullAudioUrl);
-      if (!audioRes.ok) {
-        throw new Error(`Stream fetch failed with status ${audioRes.status}`);
-      }
-      const audioBlob = await audioRes.blob();
+      const isNative = Capacitor.isNativePlatform();
+      if (isNative && typeof StreamProxy?.downloadTrackToDisk === 'function') {
+        if (typeof StreamProxy.addListener === 'function') {
+          try {
+            progressHandle = await StreamProxy.addListener('downloadProgress', (ev) => {
+              if (ev?.videoId === videoId) updatePct(ev.percent);
+            });
+          } catch {
+            // ignore listener errors
+          }
+        }
+        const streamMeta = await apiClient.music.getStreamUrl(videoId, 'aac');
+        const resolvedUrl = streamMeta?.url || '';
+        const fullAudioUrl = resolvedUrl.startsWith('http') ? resolvedUrl : `${API_BASE}${resolvedUrl}`;
+        await StreamProxy.downloadTrackToDisk({
+          videoId,
+          url: fullAudioUrl,
+        });
+        updatePct(100);
+      } else {
+        // Desktop Web: single durable copy in IndexedDB (no duplicate Cache API audio write)
+        const { url } = await apiClient.music.getStreamUrl(videoId, 'aac');
+        const fullAudioUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
 
-      // 3. Put into IndexedDB (primary offline audio store for desktop web) and Cache API
-      try {
-        await saveOfflineAudioBlob(
+        const audioRes = await fetch(fullAudioUrl);
+        if (!audioRes.ok) {
+          throw new Error(`Stream fetch failed with status ${audioRes.status}`);
+        }
+        const audioBlob = await audioRes.blob();
+        const saved = await saveOfflineAudioBlob(
           videoId,
           audioBlob,
           audioRes.headers.get('Content-Type') || 'audio/mp4'
         );
-      } catch (idbErr) {
-        console.warn('[LibraryStore] IndexedDB audio save error:', idbErr);
-      }
-
-      if (typeof caches !== 'undefined') {
-        const cache = await caches.open('sc-offline-audio');
-        const headers = new Headers();
-        headers.set('Content-Type', audioRes.headers.get('Content-Type') || 'audio/mp4');
-        headers.set('Content-Length', String(audioBlob.size));
-        const cacheResponse = new Response(audioBlob, { headers });
-        await cache.put(`/offline-audio/${videoId}`, cacheResponse);
-
-        // Pre-cache thumbnail/cover art if available
-        const coverUrl = track.cover || track.thumbnailUrl || track.albumArt;
-        if (coverUrl && coverUrl.startsWith('http')) {
-          try {
-            const imgRes = await fetch(coverUrl, { mode: 'cors' });
-            if (imgRes.ok) {
-              await cache.put(`/offline-art/${videoId}`, imgRes);
-            }
-          } catch (imgErr) {
-            console.debug('[LibraryStore] Cover art caching skipped:', imgErr);
-          }
+        if (!saved) {
+          throw new Error('Failed to save audio blob to IndexedDB');
         }
+        updatePct(100);
       }
 
-      // 4. Persist track metadata in store and localStorage
+      // Prefetch cover artwork into IndexedDB offline_artwork (never duplicating audio in Cache API)
+      const coverUrl = track.cover || track.thumbnailUrl || track.albumArt;
+      if (coverUrl && coverUrl.startsWith('http')) {
+        fetch(coverUrl, { mode: 'cors' })
+          .then((imgRes) => (imgRes.ok ? imgRes.blob() : null))
+          .then((imgBlob) => (imgBlob ? saveOfflineArtworkBlob(videoId, imgBlob, imgBlob.type) : null))
+          .catch(() => {});
+      }
+
+      // Prefetch lyrics so downloaded tracks work with synced lyrics completely offline
+      fetchLyricsForCurrentTrack(track).catch(() => {});
+
       const normalized = normalizeTrack(track);
       const nextDownloaded = [
         normalized,
@@ -679,25 +730,74 @@ export const useLibraryStore = create((set, get) => ({
 
       const nextDownloading = new Set(get().downloadingIds);
       nextDownloading.delete(videoId);
+      const nextProgress = { ...get().downloadProgressMap };
+      delete nextProgress[videoId];
       set({
         downloadedTracks: nextDownloaded,
         downloadingIds: nextDownloading,
+        downloadProgressMap: nextProgress,
       });
       return true;
     } catch (err) {
       console.error('[LibraryStore] downloadTrack failed:', err);
       const nextDownloading = new Set(get().downloadingIds);
       nextDownloading.delete(videoId);
+      const nextProgress = { ...get().downloadProgressMap };
+      delete nextProgress[videoId];
       set({
         downloadingIds: nextDownloading,
+        downloadProgressMap: nextProgress,
         error: `Failed to download "${track.title || 'track'}"`,
       });
       return false;
+    } finally {
+      progressHandle?.remove?.();
     }
+  },
+
+  downloadPlaylist: (tracks = []) => {
+    if (!Array.isArray(tracks) || tracks.length === 0) return 0;
+    if (useUiStore.getState().offlineModeEnabled) {
+      set({ error: 'Disable Offline Mode to download playlists' });
+      return 0;
+    }
+    const queue = getSharedDownloadQueue(get, set);
+    const missing = tracks.filter((t) => {
+      const vid = t?.videoId || t?.id;
+      return vid && !get().isDownloaded(vid);
+    });
+    return queue.enqueue(missing);
+  },
+
+  cancelDownload: (videoId) => {
+    if (!videoId) return;
+    const queue = getSharedDownloadQueue(get, set);
+    queue.cancel(videoId);
+    if (Capacitor.isNativePlatform() && typeof StreamProxy?.cancelDownload === 'function') {
+      StreamProxy.cancelDownload({ videoId }).catch(() => {});
+    }
+    const nextDownloading = new Set(get().downloadingIds);
+    nextDownloading.delete(videoId);
+    const nextProgress = { ...get().downloadProgressMap };
+    delete nextProgress[videoId];
+    set({ downloadingIds: nextDownloading, downloadProgressMap: nextProgress });
+  },
+
+  retryFailedDownloads: () => {
+    const queue = getSharedDownloadQueue(get, set);
+    return queue.retryFailed();
   },
 
   removeDownloadedTrack: async (videoId) => {
     if (!videoId) return;
+
+    if (Capacitor.isNativePlatform() && typeof StreamProxy?.deleteLocalDownload === 'function') {
+      try {
+        await StreamProxy.deleteLocalDownload({ videoId });
+      } catch (nativeErr) {
+        console.warn('[LibraryStore] Native deleteLocalDownload error:', nativeErr);
+      }
+    }
 
     try {
       await deleteOfflineAudioBlob(videoId);
@@ -705,6 +805,7 @@ export const useLibraryStore = create((set, get) => ({
       console.warn('[LibraryStore] IndexedDB audio delete error:', idbErr);
     }
 
+    // Legacy cleanup if previously stored in Cache API
     if (typeof caches !== 'undefined') {
       try {
         const cache = await caches.open('sc-offline-audio');
@@ -718,6 +819,19 @@ export const useLibraryStore = create((set, get) => ({
     const nextDownloaded = get().downloadedTracks.filter((t) => (t.videoId || t.id) !== videoId);
     saveDownloadedTracks(nextDownloaded);
     set({ downloadedTracks: nextDownloaded });
+  },
+
+  removeAllDownloads: async () => {
+    const tracks = [...get().downloadedTracks];
+    if (Capacitor.isNativePlatform() && typeof StreamProxy?.deleteLocalDownload === 'function') {
+      for (const t of tracks) {
+        const vid = t.videoId || t.id;
+        if (vid) await StreamProxy.deleteLocalDownload({ videoId: vid }).catch(() => {});
+      }
+    }
+    await clearOfflineAudioDB();
+    saveDownloadedTracks([]);
+    set({ downloadedTracks: [], downloadingIds: new Set(), downloadProgressMap: {} });
   },
 
   isFollowingArtist: (artistName) => {
