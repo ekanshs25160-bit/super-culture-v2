@@ -95,11 +95,30 @@ function safeStorage(storage) {
 
 /**
  * Checks GitHub for a newer release. Results are cached for 12 hours unless `force` is set.
+ * Falls back to resolving the `releases/latest` web redirect when `api.github.com` hits 403/429
+ * rate limits (common on shared mobile carrier IPs).
  * Throws on network / HTTP errors when `force` is true; otherwise failures resolve to null.
  */
+async function resolveLatestTagFromRedirect() {
+  try {
+    const { Capacitor, CapacitorHttp } = await import('@capacitor/core');
+    if (!Capacitor.isNativePlatform()) return null;
+    const res = await CapacitorHttp.get({
+      url: `https://github.com/${GITHUB_REPO}/releases/latest`,
+      headers: { Accept: 'text/html' },
+    });
+    const finalUrl = String(res?.url || '');
+    const match = finalUrl.match(/\/releases\/tag\/(v?\d+\.\d+\.\d+(?:[-+][\w.]+)?)/i);
+    return match ? { tag: match[1], url: finalUrl } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function checkForUpdate({
   force = false,
   fetchImpl = typeof fetch !== 'undefined' ? fetch : null,
+  fallbackTagResolver = resolveLatestTagFromRedirect,
   storage,
   now = Date.now(),
   currentVersion = APP_VERSION,
@@ -129,7 +148,33 @@ export async function checkForUpdate({
     const res = await fetchImpl(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json' },
     });
-    if (!res.ok) throw new Error(`GitHub responded ${res.status}`);
+    if (!res.ok) {
+      if (res.status === 403 || res.status === 429) {
+        const redirectInfo = fallbackTagResolver ? await fallbackTagResolver() : null;
+        if (redirectInfo?.tag) {
+          const latestVersion = redirectInfo.tag.trim().replace(/^v/i, '');
+          const releaseUrl = isTrustedDownloadUrl(redirectInfo.url)
+            ? redirectInfo.url
+            : `https://github.com/${GITHUB_REPO}/releases/latest`;
+          const result = {
+            currentVersion,
+            latestVersion,
+            hasUpdate: !!latestVersion && compareVersions(latestVersion, currentVersion) > 0,
+            notes: '',
+            apkUrl: `https://github.com/${GITHUB_REPO}/releases/download/${redirectInfo.tag}/super-culture-${latestVersion}.apk`,
+            releaseUrl,
+          };
+          try {
+            store?.setItem(UPDATE_CACHE_KEY, JSON.stringify({ checkedAt: now, result }));
+          } catch {
+            /* storage full / unavailable */
+          }
+          return { ...result, checkedAt: now, fromCache: false };
+        }
+        throw new Error(`GitHub rate limit reached (HTTP ${res.status}). Open the releases page to update directly.`);
+      }
+      throw new Error(`GitHub responded ${res.status}`);
+    }
     const result = parseRelease(await res.json(), currentVersion);
     try {
       store?.setItem(UPDATE_CACHE_KEY, JSON.stringify({ checkedAt: now, result }));

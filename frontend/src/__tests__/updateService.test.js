@@ -68,6 +68,23 @@ test('checkForUpdate caches for 12h and force bypasses the cache', async () => {
 
 test('checkForUpdate swallows errors unless forced', async () => {
   const fetchImpl = async () => ({ ok: false, status: 403 });
-  assert.equal(await checkForUpdate({ fetchImpl, storage: memStore() }), null);
-  await assert.rejects(checkForUpdate({ fetchImpl, storage: memStore(), force: true }));
+  assert.equal(await checkForUpdate({ fetchImpl, fallbackTagResolver: async () => null, storage: memStore() }), null);
+  await assert.rejects(checkForUpdate({ fetchImpl, fallbackTagResolver: async () => null, storage: memStore(), force: true }));
+});
+
+test('checkForUpdate falls back to web redirect tag when GitHub API returns 403 rate limit', async () => {
+  const fetchImpl = async () => ({ ok: false, status: 403 });
+  const fallbackTagResolver = async () => ({
+    tag: 'v5.0.1',
+    url: 'https://github.com/ekanshs25160-bit/super-culture-v2/releases/tag/v5.0.1',
+  });
+  const res = await checkForUpdate({
+    fetchImpl,
+    fallbackTagResolver,
+    storage: memStore(),
+    currentVersion: '5.0.0',
+  });
+  assert.equal(res.hasUpdate, true);
+  assert.equal(res.latestVersion, '5.0.1');
+  assert.equal(res.releaseUrl, 'https://github.com/ekanshs25160-bit/super-culture-v2/releases/tag/v5.0.1');
 });

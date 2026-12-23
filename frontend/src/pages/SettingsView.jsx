@@ -585,7 +585,19 @@ export default function SettingsView() {
             />
           </div>
 
-          {updateError && <p className="text-xs text-red-400">Update check failed: {updateError}</p>}
+          {updateError && (
+            <div className="space-y-2">
+              <p className="text-xs text-red-400">Update check failed: {updateError}</p>
+              <button
+                onClick={() => openExternal(`https://github.com/${GITHUB_REPO}/releases/latest`)}
+                aria-label="Open GitHub Releases page"
+                className="sc-pill min-h-[36px] px-3.5 py-1.5 bg-white/10 hover:bg-white/20 text-xs text-[#F4F4F2] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
+                <span>Open Releases Page</span>
+              </button>
+            </div>
+          )}
           {updateInfo && !updateInfo.hasUpdate && (
             <p className="text-xs text-[#1ED760]">You're up to date (v{updateInfo.currentVersion}).</p>
           )}
