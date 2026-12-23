@@ -215,6 +215,7 @@ describe('Standalone Native Mobile Suite (Backend Turned OFF)', () => {
                 itag: 140,
                 mimeType: 'audio/mp4; codecs="mp4a.40.2"',
                 bitrate: 128000,
+                contentLength: '4194304',
                 url: 'https://googlevideo.com/videoplayback?id=throttled-m4a',
               },
             ],

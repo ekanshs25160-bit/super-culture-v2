@@ -11,6 +11,7 @@ import { syncRuntimeMoodState } from '../recommendation/runtime.js';
 
 let toastTimer = null;
 const ENGINE_STORAGE_KEY = 'super_culture_playback_engine';
+const ALLOW_MOBILE_COMPAT_KEY = 'super_culture_allow_mobile_compat_fallback';
 const OFFLINE_MODE_KEY = 'super_culture_offline_mode';
 const AUDIO_CACHE_MAX_BYTES_KEY = 'super_culture_audio_cache_max_bytes';
 const DEFAULT_AUDIO_CACHE_MAX_BYTES = 256 * 1024 * 1024; // 256 MB
@@ -132,6 +133,7 @@ export const useUiStore = create((set, get) => ({
 
   // Mobile / Background Engine Preferences: 'Auto' | 'Audio stream' | 'YouTube player'
   playbackEngine: (typeof localStorage !== 'undefined' && localStorage.getItem(ENGINE_STORAGE_KEY)) || 'Auto',
+  allowMobileCompatFallback: readStoredBoolean(ALLOW_MOBILE_COMPAT_KEY, false),
   temporaryEngineOverride: null,
   // Set when the audio stream fails mid-track and playback is handed to the YouTube IFrame:
   // { videoId, seconds } so the iframe can resume at the same offset.
@@ -148,6 +150,18 @@ export const useUiStore = create((set, get) => ({
       localStorage.setItem(ENGINE_STORAGE_KEY, engine);
     }
     set({ playbackEngine: engine, temporaryEngineOverride: null, compatFallback: null });
+  },
+
+  setAllowMobileCompatFallback: (enabled) => {
+    const next = Boolean(enabled);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(ALLOW_MOBILE_COMPAT_KEY, String(next));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    set({ allowMobileCompatFallback: next });
   },
 
   setTemporaryEngineOverride: (override) => set({ temporaryEngineOverride: override }),

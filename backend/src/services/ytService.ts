@@ -456,11 +456,11 @@ export class YouTubeService {
   public async probeStreamUrl(
     url: string,
     clientName: string
-  ): Promise<{ ok: boolean; throttled: boolean }> {
+  ): Promise<{ ok: boolean; throttled: boolean; probeInconclusive?: boolean; confirmedBlockedStatus?: number }> {
     try {
       const userAgent = getClientUserAgent(clientName);
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 4000);
+      const timeout = setTimeout(() => controller.abort(), 8000);
       const res = await fetch(url, {
         method: 'GET',
         headers: {
@@ -499,7 +499,7 @@ export class YouTubeService {
         for (const { start, end } of probes) {
           const expectedLength = end - start + 1;
           const deepController = new AbortController();
-          const deepTimeout = setTimeout(() => deepController.abort(), 4000);
+          const deepTimeout = setTimeout(() => deepController.abort(), 8000);
           try {
             const deepRes = await fetch(url, {
               method: 'GET',
@@ -525,10 +525,16 @@ export class YouTubeService {
             if (deepRes.status === 200 && (reportedLen === expectedLength || bodyLen === expectedLength)) {
               continue;
             }
-            return { ok: true, throttled: true };
+            if (deepRes.status === 403 || deepRes.status === 410 || deepRes.status === 401) {
+              return { ok: true, throttled: true, confirmedBlockedStatus: deepRes.status };
+            }
+            if (deepRes.status === 200) {
+              return { ok: true, throttled: true };
+            }
+            return { ok: true, throttled: false, probeInconclusive: true };
           } catch (_deepErr) {
             clearTimeout(deepTimeout);
-            return { ok: true, throttled: true };
+            return { ok: true, throttled: false, probeInconclusive: true };
           }
         }
       }
@@ -738,7 +744,9 @@ export class YouTubeService {
         };
 
         if (!probe.throttled) {
-          this.streamCache.set(cacheKey, entry);
+          if (!probe.probeInconclusive) {
+            this.streamCache.set(cacheKey, entry);
+          }
           return entry;
         }
 
@@ -751,7 +759,7 @@ export class YouTubeService {
     }
 
     if (fallbackThrottledEntry) {
-      const negativeTtlMs = 1000 * 60 * 30; // 30 minutes negative cache
+      const negativeTtlMs = 1000 * 60 * 10; // 10 minutes negative cache for confirmed HTTP 403/401/410 blocks
       const limitedEntry: StreamEntry = {
         ...fallbackThrottledEntry,
         throttled: true,

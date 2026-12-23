@@ -1,4 +1,4 @@
-import { PlayerState } from './PlayerConstants.js';
+import { PlayerState, isMobileDevice } from './PlayerConstants.js';
 import { apiClient, API_BASE } from '../services/api.js';
 import { getOfflineAudioBlob, getStreamCacheBlob } from '../utils/indexedDbAudio.js';
 import { StreamProxy } from '../services/nativeYtClient.js';
@@ -46,6 +46,8 @@ export class AudioElementPlayer {
     this.errorReportedFor = null;
     this.unlocked = false;
     this.isUnlocking = false;
+    this._stallTimer = null;
+    this._attemptedThrottledFor = null;
 
     this.initAudioElement();
   }
@@ -110,17 +112,36 @@ export class AudioElementPlayer {
     }
   }
 
+  _clearStallTimer() {
+    if (this._stallTimer) {
+      clearTimeout(this._stallTimer);
+      this._stallTimer = null;
+    }
+  }
+
   attachEventListeners(audio) {
     audio.addEventListener('playing', () => {
       if (audio.src?.startsWith('data:audio')) return;
+      this._clearStallTimer();
       this.isUnlocking = false;
       this.state = PlayerState.PLAYING;
       this.emit('onPlaying');
       this.emit('onStateChange', PlayerState.PLAYING);
     });
 
+    audio.addEventListener('canplay', () => {
+      if (audio.src?.startsWith('data:audio')) return;
+      this._clearStallTimer();
+    });
+
+    audio.addEventListener('progress', () => {
+      if (audio.src?.startsWith('data:audio')) return;
+      this._clearStallTimer();
+    });
+
     audio.addEventListener('pause', () => {
       if (audio.src?.startsWith('data:audio')) return;
+      this._clearStallTimer();
       // Avoid firing paused when playback naturally ended
       if (this.state !== PlayerState.ENDED) {
         this.state = PlayerState.PAUSED;
@@ -138,6 +159,7 @@ export class AudioElementPlayer {
 
     audio.addEventListener('ended', () => {
       if (audio.src?.startsWith('data:audio')) return;
+      this._clearStallTimer();
       this._lastKnownTime = 0;
       this.state = PlayerState.ENDED;
       this.emit('onEnded');
@@ -160,7 +182,24 @@ export class AudioElementPlayer {
     audio.addEventListener('stalled', () => {
       if (audio.src?.startsWith('data:audio')) return;
       this.emit('onBuffering');
-      this.handleStreamStall();
+      if (this.userPaused || this.hasRetried || this.isRefreshing || this._stallTimer) return;
+      const stalledVideoId = this.currentVideoId;
+      const stalledAtTime = audio.currentTime || 0;
+      this._stallTimer = setTimeout(() => {
+        this._stallTimer = null;
+        if (
+          !this.audio ||
+          this.audio.paused ||
+          this.userPaused ||
+          this.currentVideoId !== stalledVideoId
+        ) {
+          return;
+        }
+        const nowTime = this.audio.currentTime || 0;
+        if (Math.abs(nowTime - stalledAtTime) < 0.05) {
+          this.handleStreamStall();
+        }
+      }, 3500);
     });
 
     audio.addEventListener('seeking', () => {
@@ -422,6 +461,10 @@ export class AudioElementPlayer {
   async loadVideoById({ videoId, startSeconds = 0 } = {}) {
     const token = ++this.loadToken;
     this.errorReportedFor = null;
+    this._clearStallTimer();
+    if (this.currentVideoId !== videoId) {
+      this._attemptedThrottledFor = null;
+    }
 
     if (!videoId) return;
 
@@ -595,8 +638,23 @@ export class AudioElementPlayer {
 
         if (token !== this.loadToken) return;
 
-        // If upstream stream is subject to the 1 MiB PO cap, route immediately to YouTube compatibility player at 0s
+        // If upstream stream is subject to the 1 MiB PO cap, attempt playback first on mobile
+        // (when allowMobileCompatFallback is false) or explicit "Audio stream" mode before falling back.
         if (isThrottled) {
+          const uiState = useUiStore.getState?.() || {};
+          const allowMobileCompat = Boolean(uiState.allowMobileCompatFallback);
+          const isExplicitAudio = uiState.playbackEngine === 'Audio stream';
+          const shouldTryAudioFirst =
+            Boolean(targetSrc) &&
+            (isExplicitAudio || (isMobileDevice() && !allowMobileCompat)) &&
+            this._attemptedThrottledFor !== videoId;
+
+          if (shouldTryAudioFirst) {
+            this._attemptedThrottledFor = videoId;
+            await this._applySrcAndPlay({ token, targetSrc, startSeconds, videoId });
+            return;
+          }
+
           console.log(`[AudioElementPlayer] Stream for ${videoId} is throttled upstream (>1 MiB PO cap). Routing to YouTube compatibility player at 0s...`);
           this.state = PlayerState.UNSTARTED;
           this.hasRetried = true;
@@ -638,6 +696,7 @@ export class AudioElementPlayer {
 
   async cueVideoById({ videoId, startSeconds = 0 } = {}) {
     if (!videoId) return;
+    this._clearStallTimer();
     this.currentVideoId = videoId;
     this._lastKnownTime = Math.max(0, Number(startSeconds) || 0);
     this.cuedOnly = true;
@@ -867,6 +926,7 @@ export class AudioElementPlayer {
   }
 
   destroy() {
+    this._clearStallTimer();
     this.loadToken++;
     this.loadPromise = null;
     this._clearPreloadedNext();

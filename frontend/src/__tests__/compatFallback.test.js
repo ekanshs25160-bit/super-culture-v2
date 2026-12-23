@@ -1,5 +1,8 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createPlaybackEventHandler,
   getConsecutiveErrors,
@@ -14,6 +17,14 @@ import {
 import { AudioElementPlayer } from '../engine/AudioElementPlayer.js';
 import { PlayerState } from '../engine/PlayerConstants.js';
 import { apiClient } from '../services/api.js';
+import {
+  resolveAudioStream as resolveNativeAudioStream,
+  setMockWatchPageForTesting,
+  setMockPlayerResponseForTesting,
+} from '../services/nativeYtClient.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SRC = path.resolve(__dirname, '..');
 
 // Ensure minimal DOM globals exist if compatFallback.test.js runs standalone
 if (typeof globalThis.document === 'undefined') {
@@ -358,5 +369,143 @@ describe('Compatibility-mode fallback (audio -> YouTube IFrame)', () => {
     });
     assert.equal(synced2, false);
     assert.equal(streamUrlFetchCount, 1, 'Selecting the same track twice must not double-load');
+  });
+
+  it('nativeYtClient.resolveAudioStream skips 1.5 MiB probe for tracks <= 2 MiB and treats probe timeouts as inconclusive', async () => {
+    const origFetch = globalThis.fetch;
+    const requestedRanges = [];
+    setMockPlayerResponseForTesting(null);
+    setMockWatchPageForTesting({ visitorData: 'test-vd', sts: 20760 });
+
+    try {
+      // 1. Short track (1.5 MiB <= 2 MiB): must NOT probe bytes=1572864-1572900
+      globalThis.fetch = async (url, init = {}) => {
+        if (String(url).includes('/youtubei/v1/player')) {
+          return new Response(
+            JSON.stringify({
+              playabilityStatus: { status: 'OK' },
+              streamingData: {
+                adaptiveFormats: [
+                  {
+                    itag: 140,
+                    url: 'https://example.com/short.m4a',
+                    mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                    bitrate: 128000,
+                    contentLength: String(1_500_000),
+                  },
+                ],
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        requestedRanges.push(init?.headers?.Range || '');
+        return new Response(new Uint8Array(64), { status: 206 });
+      };
+
+      const shortRes = await resolveNativeAudioStream('short-vid-1', 'aac');
+      assert.equal(shortRes.throttled, false);
+      assert.equal(requestedRanges.includes('bytes=1572864-1572900'), false);
+      assert.equal(requestedRanges[0], `bytes=${1_500_000 - 64}-${1_500_000 - 1}`);
+
+      // 2. Large track (4 MiB) whose deep probe throws/times out: must NOT mark throttled
+      globalThis.fetch = async (url) => {
+        if (String(url).includes('/youtubei/v1/player')) {
+          return new Response(
+            JSON.stringify({
+              playabilityStatus: { status: 'OK' },
+              streamingData: {
+                adaptiveFormats: [
+                  {
+                    itag: 140,
+                    url: 'https://example.com/long.m4a',
+                    mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                    bitrate: 128000,
+                    contentLength: String(4_194_304),
+                  },
+                ],
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        throw new Error('Network timeout during range probe');
+      };
+
+      const timeoutRes = await resolveNativeAudioStream('timeout-vid-2', 'aac');
+      assert.equal(timeoutRes.throttled, false);
+    } finally {
+      globalThis.fetch = origFetch;
+      setMockWatchPageForTesting(null);
+      setMockPlayerResponseForTesting(null);
+    }
+  });
+
+  it('defaults allowMobileCompatFallback to false and guards mobile / explicit Audio stream from YouTube IFrame hijack', () => {
+    const state = useUiStore.getState();
+    assert.equal(state.allowMobileCompatFallback, false);
+    state.setAllowMobileCompatFallback(true);
+    assert.equal(useUiStore.getState().allowMobileCompatFallback, true);
+    state.setAllowMobileCompatFallback(false);
+    assert.equal(useUiStore.getState().allowMobileCompatFallback, false);
+
+    const hostSrc = fs.readFileSync(path.join(SRC, 'components/AudioEngineHost.jsx'), 'utf8');
+    assert.match(hostSrc, /isExplicitAudioStream = playbackEngine === 'Audio stream'/);
+    assert.match(hostSrc, /blockCompatFallback = isExplicitAudioStream \|\| \(isMobile && !allowMobileCompatFallback\)/);
+    assert.match(hostSrc, /Stream restricted for background play • Skipping to next/);
+
+    const settingsSrc = fs.readFileSync(path.join(SRC, 'pages/SettingsView.jsx'), 'utf8');
+    assert.match(settingsSrc, /Allow YouTube compatibility mode on mobile/);
+  });
+
+  it('brief <audio> stalled event that resumes via playing does NOT trigger handleStreamStall()', async () => {
+    const player = new AudioElementPlayer();
+    let stallCalls = 0;
+    player.handleStreamStall = async () => {
+      stallCalls++;
+      return true;
+    };
+    player.currentVideoId = 'stall-test-vid';
+    player.audio.src = 'https://example.com/ok.m4a';
+    player.audio.paused = false;
+    player.audio.currentTime = 12;
+
+    // Fire stalled, then immediately resume via playing (within 3.5s)
+    player.audio.dispatchEvent({ type: 'stalled' });
+    assert.ok(player._stallTimer, 'stalled must schedule a deferred timer instead of calling handleStreamStall immediately');
+    assert.equal(stallCalls, 0);
+
+    player.audio.dispatchEvent({ type: 'playing' });
+    assert.equal(player._stallTimer, null, 'playing must cancel pending stall timer');
+    assert.equal(stallCalls, 0);
+
+    player.destroy();
+  });
+
+  it('AudioElementPlayer attempts <audio> playback first on throttled stream when playbackEngine is Audio stream', async () => {
+    const prevEngine = useUiStore.getState().playbackEngine;
+    useUiStore.setState({ playbackEngine: 'Audio stream', allowMobileCompatFallback: false });
+    apiClient.music.getStreamUrl = async (videoId) => ({
+      url: `/api/yt/stream/${videoId}`,
+      throttled: true,
+      code: 'STREAM_LIMITED',
+    });
+
+    let fallbackEmitted = false;
+    const player = new AudioElementPlayer({
+      onUnrecoverable: () => {
+        fallbackEmitted = true;
+      },
+    });
+
+    try {
+      await player.loadVideoById({ videoId: 'mobile-throttled-try', startSeconds: 0 });
+      assert.equal(fallbackEmitted, false, 'Must attempt <audio> playback once before emitting fallback');
+      assert.equal(player.audio.src, '/api/yt/stream/mobile-throttled-try');
+      assert.equal(player.audio.paused, false);
+    } finally {
+      player.destroy();
+      useUiStore.setState({ playbackEngine: prevEngine });
+    }
   });
 });

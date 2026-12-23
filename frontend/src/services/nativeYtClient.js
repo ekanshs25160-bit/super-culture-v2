@@ -428,19 +428,33 @@ export async function resolveAudioStream(videoId, prefer = 'aac') {
       const chosen = selectBestAudioFormat(data.streamingData, prefer);
       if (!chosen?.url) continue;
 
-      // 1.5 MiB Deep Probe verification (Range: bytes=1572864-1572900)
+      // Check contentLength before sending the 1.5 MiB deep probe so short tracks never false-positive
+      const contentLength = Number(chosen.contentLength || 0);
       let throttled = false;
-      try {
-        const probeRes = await httpGet(chosen.url, {
-          'User-Agent': userAgent,
-          Range: 'bytes=1572864-1572900',
-        });
-        if (probeRes.status !== 200 && probeRes.status !== 206) {
-          throttled = true;
+      let probeRange = null;
+      if (contentLength > 2_097_152) {
+        probeRange = 'bytes=1572864-1572900';
+      } else if (contentLength > 1_100_000) {
+        probeRange = `bytes=${contentLength - 64}-${contentLength - 1}`;
+      }
+
+      if (probeRange) {
+        try {
+          const probeRes = await httpGet(chosen.url, {
+            'User-Agent': userAgent,
+            Range: probeRange,
+          });
+          if (probeRes.status === 403 || probeRes.status === 401 || probeRes.status === 410) {
+            throttled = true;
+          }
+        } catch (probeErr) {
+          // Treat timeouts/network blips as inconclusive instead of falsely marking throttled
+          console.warn(
+            `[nativeYtClient] Deep probe inconclusive for ${videoId} (${clientName}):`,
+            probeErr.message || probeErr
+          );
+          throttled = false;
         }
-      } catch (probeErr) {
-        console.warn(`[nativeYtClient] Deep probe failed for ${videoId} (${clientName}):`, probeErr.message || probeErr);
-        throttled = true;
       }
 
       const finalUrl = await wrapWithLocalProxy(chosen.url, userAgent);

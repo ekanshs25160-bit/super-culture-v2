@@ -52,6 +52,8 @@ export default function SettingsView() {
   const {
     playbackEngine,
     setPlaybackEngine,
+    allowMobileCompatFallback,
+    setAllowMobileCompatFallback,
     activeEngine,
     lastFallbackReason,
     offlineModeEnabled,
@@ -213,6 +215,40 @@ export default function SettingsView() {
                 {lastFallbackReason || 'None'}
               </span>
             </div>
+          </div>
+
+          {/* Mobile Compatibility Fallback Opt-in (Off by default to protect lock-screen playback) */}
+          <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-[#F4F4F2]">
+                Allow YouTube compatibility mode on mobile
+              </p>
+              <p className="text-[11px] text-[#8A8A8E] mt-0.5">
+                Off by default so lock-screen and background playback stay protected. When off, restricted streams are skipped instead of opening the YouTube iframe.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(allowMobileCompatFallback)}
+              aria-label="Allow YouTube compatibility mode on mobile"
+              onClick={() => {
+                const next = !allowMobileCompatFallback;
+                setAllowMobileCompatFallback(next);
+                showToast(
+                  next
+                    ? 'Mobile YouTube compatibility mode enabled'
+                    : 'Mobile YouTube compatibility mode disabled'
+                );
+              }}
+              className={`sc-pill shrink-0 px-3 py-1.5 text-xs font-semibold cursor-pointer transition ${
+                allowMobileCompatFallback
+                  ? '!bg-[#1ED760] !text-[#0B0B0C]'
+                  : 'bg-white/10 hover:bg-white/20 text-[#F4F4F2]'
+              }`}
+            >
+              {allowMobileCompatFallback ? 'ON' : 'OFF'}
+            </button>
           </div>
         </section>
 

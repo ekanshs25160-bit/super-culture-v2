@@ -30,6 +30,7 @@ const AudioEngineHost = memo(function AudioEngineHost() {
 
   const {
     playbackEngine,
+    allowMobileCompatFallback,
     temporaryEngineOverride,
     setTemporaryEngineOverride,
     setAutoplayBlocked,
@@ -60,6 +61,26 @@ const AudioEngineHost = memo(function AudioEngineHost() {
   triggerFallbackRef.current = ({ videoId, seconds, reason }) => {
     if (!videoId) return false;
     const player = audioPlayerRef.current;
+    const isMobile = isMobileDevice();
+    const isExplicitAudioStream = playbackEngine === 'Audio stream';
+    const blockCompatFallback = isExplicitAudioStream || (isMobile && !allowMobileCompatFallback);
+
+    if (blockCompatFallback) {
+      // Never hijack mobile (unless user opted in) or explicit "Audio stream" into the YouTube IFrame.
+      // Give the audio element one direct retry first if it hasn't retried yet.
+      if (!mobileRetriedRef.current && player && !player.hasRetried && typeof player.handleStreamStall === 'function') {
+        mobileRetriedRef.current = true;
+        player.handleStreamStall();
+        return true;
+      }
+
+      const skipReason =
+        reason || 'Stream restricted for background play • Skipping to next';
+      setLastFallbackReason(skipReason);
+      showToast?.('Stream restricted for background play • Skipping to next');
+      return false;
+    }
+
     const playerTime = player?.getCurrentTime?.() || 0;
     const tracked = lastTimeRef.current;
     const trackedTime = tracked.videoId === videoId && tracked.seconds > 0 ? tracked.seconds : 0;
@@ -125,22 +146,25 @@ const AudioEngineHost = memo(function AudioEngineHost() {
       },
       onEngineFallback: (errorCode, detail) => {
         const isMobile = isMobileDevice();
-        if (isMobile) {
-          // On mobile, never fall back to YouTube iframe (background playback stops in iframe)
+        const isExplicitAudioStream = playbackEngine === 'Audio stream';
+        const blockCompatFallback = isExplicitAudioStream || (isMobile && !allowMobileCompatFallback);
+
+        if (blockCompatFallback) {
+          // On mobile (when opt-in is off) or explicit "Audio stream", never fall back to YouTube iframe
           if (!mobileRetriedRef.current && audioPlayerRef.current && currentTrack?.videoId) {
             mobileRetriedRef.current = true;
-            console.log('[AudioEngineHost] Mobile audio error: retrying audio stream once...');
+            console.log('[AudioEngineHost] Audio error: retrying audio stream once...');
             audioPlayerRef.current.handleStreamStall();
             return;
           }
 
-          const reason = `Mobile stream failure (code ${errorCode}${detail ? `: ${detail}` : ''}) • Skipped track`;
+          const reason = `Stream restricted for background play (code ${errorCode}${detail ? `: ${detail}` : ''}) • Skipping to next`;
           setLastFallbackReason(reason);
-          showToast?.('Audio playback failed • Skipping to next track');
+          showToast?.('Stream restricted for background play • Skipping to next');
           const skip = skipNext || (() => skipTrack(1));
           skip();
         } else {
-          // On desktop, fallback to YouTube iframe
+          // On desktop (or mobile opt-in), fallback to YouTube iframe
           const reason = `Desktop stream failure (code ${errorCode}${detail ? `: ${detail}` : ''}) • Fallback to YouTube`;
           setLastFallbackReason(reason);
           showToast?.('Audio stream failed • Switching to YouTube player');
@@ -148,7 +172,7 @@ const AudioEngineHost = memo(function AudioEngineHost() {
         }
       },
     });
-  }, [isRepeat, repeatMode, handleTrackEnded, skipNext, skipTrack, setIsPlaying, showToast, currentTrack, setLastFallbackReason, setTemporaryEngineOverride]);
+  }, [isRepeat, repeatMode, handleTrackEnded, skipNext, skipTrack, setIsPlaying, showToast, currentTrack, playbackEngine, allowMobileCompatFallback, setLastFallbackReason, setTemporaryEngineOverride]);
 
   // Compatibility mode is per track: once the queue moves on, try the audio stream again
   useEffect(() => {
@@ -188,10 +212,6 @@ const AudioEngineHost = memo(function AudioEngineHost() {
       audioPlayerRef.current = player;
 
       player.on('onThrottled', (payload) => {
-        triggerFallbackRef.current?.(payload);
-      });
-
-      player.on('onUnrecoverable', (payload) => {
         triggerFallbackRef.current?.(payload);
       });
 
