@@ -15,6 +15,7 @@ import {
 import { notifyRecommendationFeedRefresh } from '../../hooks/useRecommendationFeed.js';
 import { parseCsvPlaylist } from '../../utils/csvPlaylistParser.js';
 import { SeedArtistsPickerModal } from './ColdStartCard.jsx';
+import AdaptiveButton from '../shared/AdaptiveButton.jsx';
 
 const ANDROID_SAFE_CSV_ACCEPT =
   '.csv,text/csv,text/comma-separated-values,application/vnd.ms-excel,text/plain';
@@ -287,12 +288,10 @@ export default function RecommendationsPrivacySection() {
     }
   };
 
-  const btn =
-    'sc-pill shrink-0 min-h-[36px] px-3.5 py-1.5 bg-white/10 hover:bg-white/20 text-xs text-[#F4F4F2] flex items-center gap-1.5 transition cursor-pointer';
   const sm = evalState.result?.sessionMetrics;
 
   return (
-    <section className="sc-card p-4 rounded-2xl" aria-label="Recommendations and privacy">
+    <section className="sc-card @container p-4 rounded-2xl" aria-label="Recommendations and privacy">
       <div className="flex items-center gap-2 mb-1">
         <Brain className="w-4 h-4 text-[#22c55e]" aria-hidden="true" />
         <h2 className="text-xs font-semibold text-[#F4F4F2] uppercase tracking-wider">
@@ -387,18 +386,31 @@ export default function RecommendationsPrivacySection() {
 
       {/* Data controls */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <button type="button" onClick={() => setIsSeedModalOpen(true)} className={btn}>
-          <Users className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Edit Seed Artists ({seedArtists.length})</span>
-        </button>
-        <button type="button" onClick={handleExport} className={btn}>
-          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Export listening data (.json)</span>
-        </button>
-        <button type="button" onClick={() => csvInputRef.current?.click()} className={btn}>
-          <Upload className="w-3.5 h-3.5 text-[#22c55e]" aria-hidden="true" />
-          <span>Import Exportify CSV Metadata</span>
-        </button>
+        <AdaptiveButton
+          icon={Users}
+          label={`Edit Seed Artists (${seedArtists.length})`}
+          shortLabel={`Seeds (${seedArtists.length})`}
+          expandAt="@md"
+          variant="secondary"
+          onClick={() => setIsSeedModalOpen(true)}
+        />
+        <AdaptiveButton
+          icon={Download}
+          label="Export listening data (.json)"
+          shortLabel="Export"
+          expandAt="@md"
+          variant="secondary"
+          onClick={handleExport}
+        />
+        <AdaptiveButton
+          icon={Upload}
+          label="Import Exportify CSV Metadata"
+          shortLabel="Import CSV"
+          expandAt="@md"
+          variant="secondary"
+          iconClassName="text-[#22c55e]"
+          onClick={() => csvInputRef.current?.click()}
+        />
         <input
           ref={csvInputRef}
           type="file"
@@ -408,10 +420,14 @@ export default function RecommendationsPrivacySection() {
           className="hidden"
           aria-label="Import Exportify CSV metadata files"
         />
-        <button type="button" onClick={() => fileInputRef.current?.click()} className={btn}>
-          <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Import listening data (.json)</span>
-        </button>
+        <AdaptiveButton
+          icon={Upload}
+          label="Import listening data (.json)"
+          shortLabel="Import JSON"
+          expandAt="@md"
+          variant="secondary"
+          onClick={() => fileInputRef.current?.click()}
+        />
         <input
           ref={fileInputRef}
           type="file"
@@ -420,27 +436,33 @@ export default function RecommendationsPrivacySection() {
           className="hidden"
           aria-label="Import listening data JSON file"
         />
-        <button
-          type="button"
+        <AdaptiveButton
+          icon={Trash2}
+          label="Clear recommendation history"
+          shortLabel="Clear"
+          expandAt="@md"
+          variant="danger"
           onClick={() => setIsClearOpen(true)}
-          className="sc-pill shrink-0 min-h-[36px] px-3.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 text-xs flex items-center gap-1.5 transition cursor-pointer"
-        >
-          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Clear recommendation history</span>
-        </button>
+        />
       </div>
       {status && <p role="status" className="text-xs text-[#8A8A8E] mb-3 break-words">{status}</p>}
 
       {/* Diagnostics */}
       <div className="pt-3 border-t border-white/10">
-        <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2 min-w-0">
             <Activity className="w-4 h-4 text-[#22c55e] shrink-0" aria-hidden="true" />
             <span className="text-xs font-semibold text-[#F4F4F2] truncate">Quality &amp; Diagnostics</span>
           </div>
-          <button type="button" onClick={handleRunEval} disabled={evalState.running} className={btn}>
-            {evalState.running ? 'Running…' : 'Run Quality Check'}
-          </button>
+          <AdaptiveButton
+            icon={Activity}
+            loading={evalState.running}
+            label={evalState.running ? 'Running…' : 'Run Quality Check'}
+            shortLabel="Check"
+            expandAt="@sm"
+            variant="secondary"
+            onClick={handleRunEval}
+          />
         </div>
         {evalState.error && <p className="text-xs text-red-400">{evalState.error}</p>}
         {evalState.result && (
@@ -485,7 +507,7 @@ export default function RecommendationsPrivacySection() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="sc-card w-full max-w-md rounded-2xl p-5 sm:p-6 border border-white/15 bg-[#111113] shadow-[0_24px_50px_rgba(0,0,0,0.85)] flex flex-col gap-3 select-none"
+            className="sc-card w-[min(100%,28rem)] max-h-[90dvh] overflow-y-auto rounded-2xl p-5 sm:p-6 border border-white/15 bg-[#111113] shadow-[0_24px_50px_rgba(0,0,0,0.85)] flex flex-col gap-3 select-none"
           >
             <h3
               id="clear-recs-dialog-title"

@@ -7,12 +7,16 @@ import {
   RefreshCw,
   Play,
   Flame,
-  ArrowLeft,
   ListMusic,
   Plus,
+  Check,
   BookmarkPlus,
 } from 'lucide-react';
-import { PageHeader } from '../components/shared';
+import { PageHeader, AdaptiveButton, PlaylistHero } from '../components/shared';
+import {
+  getTrackDurationSeconds,
+  formatPlaylistSummary,
+} from '../components/shared/PlaylistHero';
 import CoverImage from '../components/shared/CoverImage.jsx';
 import StaleMoodBanner from '../components/recommendation/StaleMoodBanner.jsx';
 import ColdStartCard, {
@@ -39,7 +43,16 @@ const MOOD_PILLS = Object.values(MOOD_DISPLAY_META);
  */
 export default function MagicVibeView() {
   const moodPickerRef = useRef(null);
-  const { playTrack, showToast, unlock } = useAudio();
+  const {
+    playTrack,
+    enableShuffleForQueue,
+    currentTrack,
+    isPlaying,
+    isShuffle,
+    togglePlay,
+    showToast,
+    unlock,
+  } = useAudio();
   const setMood = useUiStore((s) => s.setMood);
   const clearMood = useUiStore((s) => s.clearMood);
   const openCsvImport = useUiStore((s) => s.openCsvImport);
@@ -50,6 +63,7 @@ export default function MagicVibeView() {
   const [isSeedModalOpen, setIsSeedModalOpen] = useState(false);
   const [selectedMixId, setSelectedMixId] = useState(null);
   const [savingMixId, setSavingMixId] = useState(null);
+  const [savedMixIds, setSavedMixIds] = useState(() => new Set());
 
   const {
     effectiveMood,
@@ -154,10 +168,31 @@ export default function MagicVibeView() {
       .filter(Boolean);
     if (playableList.length === 0) return;
     unlock?.();
+    const currentVid = currentTrack?.videoId || currentTrack?.id;
+    const isThisMixPlaying =
+      isPlaying && currentVid && playableList.some((t) => (t.videoId || t.id) === currentVid);
+    if (isThisMixPlaying && !e) {
+      togglePlay?.();
+      return;
+    }
     playTrack(playableList[0], {
       origin: 'rec_shelf',
       queue: playableList,
     });
+  };
+
+  const handleShuffleMix = (mix) => {
+    const playableList = (Array.isArray(mix?.items) ? mix.items : [])
+      .map((item) => toPlayableTrack(item, { recOrigin: 'rec_shelf' }))
+      .filter(Boolean);
+    if (playableList.length === 0) return;
+    unlock?.();
+    const randomIndex = Math.floor(Math.random() * playableList.length);
+    enableShuffleForQueue?.(playableList[randomIndex], playableList, {
+      magic: false,
+      origin: 'rec_shelf',
+    });
+    showToast?.(`Shuffling ${mix.title}`);
   };
 
   const handleSaveMixAsPlaylist = async (mix) => {
@@ -171,6 +206,11 @@ export default function MagicVibeView() {
         clusterId: mix.clusterId || '',
       });
       if (created) {
+        setSavedMixIds((prev) => {
+          const next = new Set(prev);
+          next.add(mix.id);
+          return next;
+        });
         showToast?.(`Saved "${created.name}" to your library`);
       } else {
         showToast?.('Could not save mix as playlist');
@@ -228,7 +268,7 @@ export default function MagicVibeView() {
   })();
 
   return (
-    <div className="w-full h-full min-h-0 flex flex-col overflow-y-auto no-scrollbar px-1.5 sm:px-2 py-1 pb-36 sm:pb-36 md:pb-28 gap-3">
+    <div className="w-full h-full min-h-0 flex flex-col overflow-y-auto overflow-x-hidden no-scrollbar px-1.5 sm:px-2 py-1 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28 gap-3">
       <PageHeader
         title="Recommendations"
         meta="ON-DEVICE TASTE ENGINE"
@@ -385,80 +425,79 @@ export default function MagicVibeView() {
 
       {/* 3c. Inline Genre-Cluster Mix Detail View OR "Your Mixes" Cards */}
       {selectedMix ? (
-        <section
+        <div
           aria-label={`${selectedMix.title} mix detail`}
-          className="sc-card p-3 sm:p-4 rounded-2xl border border-[#22c55e]/30 bg-[#121316]/90 flex flex-col gap-3 shrink-0"
+          className="flex flex-col gap-3 shrink-0"
         >
-          <div className="flex flex-col gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => setSelectedMixId(null)}
-                aria-label="Back to Your Mixes"
-                className="shrink-0 min-w-[36px] min-h-[36px] rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-[#F4F4F2] flex items-center justify-center transition cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <div className="flex-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <h2 className="text-base sm:text-lg font-bold text-[#F4F4F2] break-words">
-                    {selectedMix.title}
-                  </h2>
-                  <span className="shrink-0 px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-mono text-[#F4F4F2]">
-                    {selectedMix.trackCount} {selectedMix.trackCount === 1 ? 'track' : 'tracks'}
-                  </span>
-                </div>
-                <p className="text-xs text-[#8A8A8E] truncate mt-0.5">
-                  {selectedMix.subtitle}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0 pl-0 sm:pl-11">
-              <button
-                type="button"
-                onClick={(e) => handlePlayMix(selectedMix, e)}
-                className="shrink-0 min-h-[36px] px-4 py-1.5 rounded-full bg-[#22c55e] hover:bg-[#16a34a] text-[#0B0B0C] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                <span>Play Mix</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSaveMixAsPlaylist(selectedMix)}
-                disabled={savingMixId === selectedMix.id}
-                className="shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-[#F4F4F2] text-xs font-medium flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-              >
-                <BookmarkPlus className="w-3.5 h-3.5 text-[#22c55e]" aria-hidden="true" />
-                <span>{savingMixId === selectedMix.id ? 'Saving…' : 'Save as Playlist'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleExtendMix(selectedMix)}
-                disabled={extendingMixId === selectedMix.id || budgetExhausted}
-                title={
-                  budgetExhausted
-                    ? 'Hourly YouTube budget reached — cached picks remain available'
-                    : 'Discover 15 more tracks from this mix'
-                }
-                className="shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-[#F4F4F2] text-xs font-medium flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <Plus
-                  className={`w-3.5 h-3.5 text-[#22c55e] ${extendingMixId === selectedMix.id ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>
-                  {extendingMixId === selectedMix.id
+          <PlaylistHero
+            title={selectedMix.title}
+            creatorLabel="Genre Mix"
+            metaText={formatPlaylistSummary(
+              selectedMix.trackCount ?? selectedMix.items?.length ?? 0,
+              (Array.isArray(selectedMix.items) ? selectedMix.items : []).reduce(
+                (sum, t) => sum + getTrackDurationSeconds(t),
+                0
+              )
+            )}
+            description={selectedMix.subtitle || ''}
+            covers={(Array.isArray(selectedMix.items) ? selectedMix.items : [])
+              .map((t) => t?.thumbnail || t?.cover || '')
+              .filter(Boolean)}
+            backLabel="Mixes"
+            onBack={() => setSelectedMixId(null)}
+            isPlaying={Boolean(
+              isPlaying &&
+                currentTrack &&
+                (Array.isArray(selectedMix.items) ? selectedMix.items : []).some(
+                  (t) =>
+                    (t.videoId || t.id) === (currentTrack.videoId || currentTrack.id)
+                )
+            )}
+            isShuffleActive={isShuffle}
+            playDisabled={!selectedMix.items?.length}
+            onPlay={() => handlePlayMix(selectedMix)}
+            onShuffle={() => handleShuffleMix(selectedMix)}
+            rightAction={{
+              icon: savedMixIds.has(selectedMix.id) ? Check : Plus,
+              label: savedMixIds.has(selectedMix.id)
+                ? 'Saved to Library'
+                : 'Save as Playlist',
+              title: savedMixIds.has(selectedMix.id)
+                ? 'Saved to Library'
+                : 'Save as Playlist',
+              active: savedMixIds.has(selectedMix.id),
+              loading: savingMixId === selectedMix.id,
+              onClick: () => handleSaveMixAsPlaylist(selectedMix),
+            }}
+            onCapsuleAdd={() => handleExtendMix(selectedMix)}
+            capsuleAddLoading={extendingMixId === selectedMix.id}
+            capsuleAddDisabled={budgetExhausted}
+            capsuleAddLabel={budgetExhausted ? 'Hourly budget reached' : 'Add 15 more'}
+            menuItems={[
+              {
+                id: 'extend-mix',
+                label:
+                  extendingMixId === selectedMix.id
                     ? 'Adding…'
                     : budgetExhausted
                     ? 'Budget reached'
-                    : 'Add 15 more'}
-                </span>
-              </button>
-            </div>
-          </div>
+                    : 'Add 15 more',
+                icon: Plus,
+                disabled: extendingMixId === selectedMix.id || budgetExhausted,
+                onClick: () => handleExtendMix(selectedMix),
+              },
+              {
+                id: 'save-mix',
+                label: savedMixIds.has(selectedMix.id)
+                  ? 'Saved as Playlist'
+                  : 'Save as Playlist',
+                icon: savedMixIds.has(selectedMix.id) ? Check : BookmarkPlus,
+                active: savedMixIds.has(selectedMix.id),
+                disabled: savingMixId === selectedMix.id,
+                onClick: () => handleSaveMixAsPlaylist(selectedMix),
+              },
+            ]}
+          />
 
           <RecommendationShelf
             shelfId={selectedMix.id}
@@ -472,7 +511,7 @@ export default function MagicVibeView() {
             onFeedback={submitFeedback}
             onImpression={logShelfImpression}
           />
-        </section>
+        </div>
       ) : (
         <section
           aria-label="Your Mixes"
@@ -560,32 +599,31 @@ export default function MagicVibeView() {
           ) : (
             <div
               role="status"
-              className="p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              className="@container p-3.5 rounded-xl bg-white/[0.03] border border-dashed border-white/15 flex flex-col @md:flex-row @md:items-center justify-between gap-3"
             >
               <p className="text-xs text-[#8A8A8E] leading-relaxed flex-1 min-w-0">
                 {mixesEmptyMessage}
               </p>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
+                <AdaptiveButton
+                  icon={Upload}
+                  label="Import CSVs"
+                  shortLabel="CSV"
+                  expandAt="@sm"
+                  variant="secondary"
+                  iconClassName="text-[#22c55e]"
                   onClick={openCsvImport}
-                  className="shrink-0 min-h-[34px] px-3 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-medium text-[#F4F4F2] flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5 text-[#22c55e]" aria-hidden="true" />
-                  <span>Import CSVs</span>
-                </button>
-                <button
-                  type="button"
+                />
+                <AdaptiveButton
+                  icon={RefreshCw}
+                  loading={mixesLoading}
+                  label="Retry"
+                  shortLabel="Retry"
+                  expandAt="@sm"
+                  variant="primary"
+                  disabled={isRefreshing}
                   onClick={() => refreshFeed({ forceRefresh: !isOffline })}
-                  disabled={mixesLoading || isRefreshing}
-                  className="shrink-0 min-h-[34px] px-3 py-1 rounded-full bg-[#22c55e] hover:bg-[#16a34a] text-[#0B0B0C] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${mixesLoading ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span>Retry</span>
-                </button>
+                />
               </div>
             </div>
           )}
@@ -627,7 +665,7 @@ export default function MagicVibeView() {
       {showEmptyFallback && (
         <section
           aria-label="No recommendations available"
-          className="sc-card p-5 sm:p-6 rounded-2xl border border-dashed border-white/15 bg-[#121316]/80 flex flex-col items-center text-center gap-3"
+          className="sc-card @container p-5 sm:p-6 rounded-2xl border border-dashed border-white/15 bg-[#121316]/80 flex flex-col items-center text-center gap-3"
         >
           <div className="w-10 h-10 rounded-2xl bg-[#22c55e]/15 border border-[#22c55e]/30 flex items-center justify-center text-[#22c55e] shrink-0">
             {isOffline ? (
@@ -655,36 +693,35 @@ export default function MagicVibeView() {
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <button
-              type="button"
+            <AdaptiveButton
+              icon={RefreshCw}
+              loading={isRefreshing}
+              label="Retry"
+              shortLabel="Retry"
+              expandAt="@sm"
+              variant="primary"
               onClick={() => refreshFeed({ forceRefresh: !isOffline })}
-              disabled={isRefreshing}
-              className="shrink-0 min-h-[36px] px-4 py-1.5 rounded-full bg-[#22c55e] hover:bg-[#16a34a] text-[#0B0B0C] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span>Retry</span>
-            </button>
+            />
 
-            <button
-              type="button"
+            <AdaptiveButton
+              icon={Users}
+              label="Pick Seed Artists"
+              shortLabel="Artists"
+              expandAt="@sm"
+              variant="secondary"
+              iconClassName="text-[#22c55e]"
               onClick={() => setIsSeedModalOpen(true)}
-              className="shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-medium text-[#F4F4F2] flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <Users className="w-3.5 h-3.5 text-[#22c55e]" aria-hidden="true" />
-              <span>Pick Seed Artists</span>
-            </button>
+            />
 
-            <button
-              type="button"
+            <AdaptiveButton
+              icon={Upload}
+              label="Import Spotify CSV"
+              shortLabel="CSV"
+              expandAt="@sm"
+              variant="ghost"
+              iconClassName="text-[#22c55e]"
               onClick={openCsvImport}
-              className="shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-[#F4F4F2] flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5 text-[#22c55e]" aria-hidden="true" />
-              <span>Import Spotify CSV</span>
-            </button>
+            />
           </div>
         </section>
       )}

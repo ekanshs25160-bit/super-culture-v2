@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { AudioContext } from '../context/AudioContext';
 import { useLibraryStore } from '../store/useLibraryStore';
-import { PageHeader, TrackRow, EmptyState, Skeleton } from '../components/shared';
+import { PageHeader, TrackRow, EmptyState, Skeleton, AdaptiveButton } from '../components/shared';
 import ArtistCard from '../components/search/ArtistCard';
 import TopResultCard from '../components/search/TopResultCard';
 import { apiClient } from '../services/api';
@@ -309,7 +309,7 @@ export default function SearchView() {
     tracks.length > 0 || artists.length > 0 || libraryMatches.totalCount > 0;
 
   return (
-    <div className="sc-card p-3.5 sm:p-6 w-full h-full flex flex-col min-h-0 overflow-y-auto no-scrollbar rounded-[24px] pb-28">
+    <div className="sc-card p-3.5 sm:p-6 w-full h-full flex flex-col min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar rounded-[24px] pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28">
       <PageHeader
         title="Search"
         meta={query ? `RESULTS FOR "${query.toUpperCase()}"` : 'EXPLORE ARCHIVE'}
@@ -372,10 +372,10 @@ export default function SearchView() {
 
       {/* Honest Offline / Error Banner */}
       {!loading && searchError && (
-        <div className="mb-4 p-3 rounded-2xl bg-amber-500/10 border border-amber-400/25 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="mb-4 p-3 rounded-2xl bg-amber-500/10 border border-amber-400/25 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <WifiOff className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
-            <p className="text-xs text-amber-100 truncate">{searchError}</p>
+            <p className="text-xs text-amber-100 break-words">{searchError}</p>
           </div>
           <button
             onClick={() => runSearch(query)}
@@ -451,7 +451,7 @@ export default function SearchView() {
             <>
               {/* ALL TAB: Spotify-style Top Result + Top Songs */}
               {activeTab === 'all' && (topResult || tracks.length > 0) && (
-                <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
                   {topResult?.type === 'track' && (
                     <TopResultCard
                       track={topResult.item}
@@ -460,7 +460,7 @@ export default function SearchView() {
                     />
                   )}
                   {topResult?.type === 'artist' && (
-                    <div className="lg:col-span-5 flex flex-col">
+                    <div className="xl:col-span-5 flex flex-col min-w-0">
                       <span className="meta-label text-[#8A8A8E] mb-2">TOP RESULT</span>
                       <div
                         onClick={() => navigate(`/artist/${encodeURIComponent(topResult.item.name)}`)}
@@ -472,7 +472,7 @@ export default function SearchView() {
                   )}
 
                   {tracks.length > 0 && (
-                    <div className="lg:col-span-7 flex flex-col min-w-0">
+                    <div className="xl:col-span-7 flex flex-col min-w-0">
                       <div className="flex items-center justify-between mb-2">
                         <span className="meta-label text-[#8A8A8E] flex items-center gap-1.5">
                           <Disc3 className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
@@ -668,34 +668,32 @@ export default function SearchView() {
                   </div>
 
                   {totalPages > 1 && (
-                    <div className="flex items-center justify-center gap-3 pt-3 pb-36">
-                      <button
-                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    <div className="@container flex flex-wrap items-center justify-center gap-3 pt-3 pb-6">
+                      <AdaptiveButton
+                        icon={ChevronLeft}
+                        label="Previous"
+                        ariaLabel="Previous recordings page"
+                        expandAt="@sm"
+                        variant="ghost"
                         disabled={page <= 1}
-                        aria-label="Previous recordings page"
-                        className="sc-pill px-3 py-1.5 bg-white/5 hover:bg-white/10 disabled:opacity-30 text-xs text-[#F4F4F2] flex items-center gap-1 transition cursor-pointer"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                        <span>Previous</span>
-                      </button>
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      />
                       <span className="text-xs font-mono text-[#8A8A8E]">
                         {page} / {totalPages}
                       </span>
-                      <button
-                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      <AdaptiveButton
+                        icon={ChevronRight}
+                        label="Next"
+                        ariaLabel="Next recordings page"
+                        expandAt="@sm"
+                        variant="ghost"
                         disabled={page >= totalPages}
-                        aria-label="Next recordings page"
-                        className="sc-pill px-3 py-1.5 bg-white/5 hover:bg-white/10 disabled:opacity-30 text-xs text-[#F4F4F2] flex items-center gap-1 transition cursor-pointer"
-                      >
-                        <span>Next</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      />
                     </div>
                   )}
                 </section>
               )}
-
-              <div className="h-24 w-full shrink-0" aria-hidden="true" />
             </>
           )}
         </div>

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Clock, Trash2 } from 'lucide-react';
-import { PageHeader, TrackRow, EmptyState } from '../components/shared';
+import { PageHeader, TrackRow, EmptyState, AdaptiveButton } from '../components/shared';
 import { useAudio } from '../hooks/useAudio';
 
 const HISTORY_KEY = 'super_culture_playback_history';
@@ -37,21 +37,21 @@ export default function RecentsView() {
   };
 
   return (
-    <div className="w-full h-full flex flex-col overflow-y-auto no-scrollbar px-2 py-1 pb-24">
+    <div className="w-full h-full flex flex-col overflow-y-auto overflow-x-hidden no-scrollbar px-2 py-1 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28">
       <PageHeader
         title="Recents"
         meta={`${displayedHistory.length} SESSIONS`}
         subtitle="Recent playback memory synced across your active guest session."
       >
         {displayedHistory.length > 0 && (
-          <button
+          <AdaptiveButton
+            icon={Trash2}
+            label="Clear"
+            ariaLabel="Clear listening history"
+            expandAt="@sm"
+            variant="ghost"
             onClick={handleClearHistory}
-            aria-label="Clear listening history"
-            className="sc-pill px-3 py-1.5 bg-white/5 hover:bg-white/10 text-[#8A8A8E] hover:text-[#F4F4F2] text-xs flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Clear</span>
-          </button>
+          />
         )}
       </PageHeader>
 

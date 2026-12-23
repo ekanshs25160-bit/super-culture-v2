@@ -5,7 +5,7 @@ import { AudioContext } from '../context/AudioContext';
 import { friendsService } from '../services/friendsService';
 import CoverImage from './shared/CoverImage';
 
-export default function RightSidebar() {
+export default function RightSidebar({ inDrawer = false }) {
   const { playTrack, isPlaying, showToast } = useContext(AudioContext);
   const navigate = useNavigate();
 
@@ -16,24 +16,30 @@ export default function RightSidebar() {
   }, []);
 
   return (
-    <aside className="h-full min-h-0 overflow-y-auto no-scrollbar flex flex-col gap-3 w-full pointer-events-auto">
+    <aside
+      className={`h-full min-h-0 overflow-y-auto overscroll-contain no-scrollbar flex flex-col gap-3 w-full pointer-events-auto ${
+        inDrawer
+          ? 'pb-4'
+          : 'pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28'
+      }`}
+    >
       {/* FRIEND ACTIVITY CARD */}
-      <section className="sc-card sc-card-hover p-4 flex-1 flex flex-col min-h-0">
-        <div className="flex items-center justify-between mb-3 shrink-0">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#8A8A8E]" aria-hidden="true" />
-            <h3 className="text-xs font-semibold text-[#F4F4F2] tracking-tight">Friend Activity</h3>
+      <section className="sc-card sc-card-hover p-4 shrink-0 flex flex-col">
+        <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Users className="w-4 h-4 text-[#8A8A8E] shrink-0" aria-hidden="true" />
+            <h3 className="text-xs font-semibold text-[#F4F4F2] tracking-tight truncate">Friend Activity</h3>
           </div>
           <button
             onClick={() => showToast('Friend invitations feature coming soon')}
             aria-label="Add friends"
-            className="w-7 h-7 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#8A8A8E] hover:text-white transition cursor-pointer"
+            className="w-7 h-7 shrink-0 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#8A8A8E] hover:text-white transition cursor-pointer"
           >
             <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="space-y-2.5 overflow-y-auto no-scrollbar flex-1 min-h-0">
+        <div className="space-y-2.5">
           {friends.length > 0 ? (
             friends.map((friend) => (
               <div

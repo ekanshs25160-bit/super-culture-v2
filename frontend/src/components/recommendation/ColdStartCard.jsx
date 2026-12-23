@@ -209,7 +209,7 @@ export function SeedArtistsPickerModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="sc-card w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-3xl p-5 sm:p-6 border border-white/15 bg-[#121215] shadow-2xl flex flex-col gap-4"
+        className="sc-card w-[min(100%,32rem)] max-h-[90dvh] overflow-y-auto rounded-3xl p-5 sm:p-6 border border-white/15 bg-[#121215] shadow-2xl flex flex-col gap-4"
       >
         <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
           <div className="flex-1 min-w-0">

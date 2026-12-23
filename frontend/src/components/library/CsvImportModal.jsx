@@ -424,7 +424,7 @@ export default function CsvImportModal({ isOpen, onClose, onImportComplete, show
       aria-labelledby="csv-import-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
     >
-      <div className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#141416]/95 border border-white/15 rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col gap-4 text-[#F4F4F2]">
+      <div className="relative w-[min(100%,32rem)] max-h-[90dvh] overflow-y-auto bg-[#141416]/95 border border-white/15 rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col gap-4 text-[#F4F4F2]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <div>

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, FileText, X, Loader2, Upload, Download } from 'lucide-react';
-import { PageHeader, PlaylistCard, Skeleton, ConfirmDialog } from '../components/shared';
+import { PageHeader, PlaylistCard, Skeleton, ConfirmDialog, AdaptiveButton } from '../components/shared';
 import { useAudio } from '../hooks/useAudio';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { apiClient } from '../services/api';
@@ -122,47 +122,55 @@ export default function LibraryView() {
   };
 
   return (
-    <div className="w-full h-full flex flex-col overflow-y-auto overflow-x-hidden no-scrollbar px-2 py-1 pb-24">
+    <div className="w-full h-full flex flex-col overflow-y-auto overflow-x-hidden no-scrollbar px-2 py-1 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28">
       <PageHeader
         title="Library"
         meta="PERSONAL VAULT"
         subtitle="Manage your saved music, curated archives, and personalized playlists."
-      >
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto max-w-full min-w-0">
-          <button
-            onClick={() => navigate('/downloaded')}
-            aria-label="View downloaded offline tracks"
-            className="sc-pill min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
-          >
-            <Download className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
-            <span>Downloaded</span>
-          </button>
-          <button
-            onClick={() => setIsCsvModalOpen(true)}
-            aria-label="Import playlist from CSV file"
-            className="sc-pill min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
-          >
-            <Upload className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
-            <span>Import CSV</span>
-          </button>
-          <button
-            onClick={handleOpenImport}
-            aria-label="Import playlist from text"
-            className="sc-pill min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
-          >
-            <FileText className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
-            <span>Import Playlist</span>
-          </button>
-          <button
-            onClick={handleCreateNew}
-            aria-label="Create new playlist"
-            className="sc-pill min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-[#1ED760] hover:bg-[#22e868] text-[#0B0B0C] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>New Playlist</span>
-          </button>
-        </div>
-      </PageHeader>
+      />
+
+      {/* Library Action Toolbar (always left-aligned below header at all widths) */}
+      <div className="flex flex-wrap items-center gap-2 w-full mb-4 shrink-0">
+        <AdaptiveButton
+          icon={Download}
+          label="Downloaded"
+          ariaLabel="View downloaded offline tracks"
+          expandAt="@md"
+          variant="secondary"
+          iconClassName="text-[#1ED760]"
+          onClick={() => navigate('/downloaded')}
+        />
+        <AdaptiveButton
+          icon={Upload}
+          label="Import CSV"
+          shortLabel="CSV"
+          ariaLabel="Import playlist from CSV file"
+          expandAt="@md"
+          variant="secondary"
+          iconClassName="text-[#1ED760]"
+          onClick={() => setIsCsvModalOpen(true)}
+        />
+        <AdaptiveButton
+          icon={FileText}
+          label="Import Playlist"
+          shortLabel="Text"
+          ariaLabel="Import playlist from text"
+          expandAt="@md"
+          variant="secondary"
+          iconClassName="text-[#1ED760]"
+          onClick={handleOpenImport}
+        />
+        <AdaptiveButton
+          icon={Plus}
+          label="New Playlist"
+          shortLabel="New"
+          ariaLabel="Create new playlist"
+          expandAt="@sm"
+          collapseShortAt="@xs"
+          variant="primary"
+          onClick={handleCreateNew}
+        />
+      </div>
 
       {/* CSV Playlist File Importer Modal */}
       <CsvImportModal
@@ -182,7 +190,7 @@ export default function LibraryView() {
           aria-labelledby="import-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
         >
-          <div className="relative w-full max-w-lg bg-[#141416]/95 border border-white/15 rounded-3xl p-6 shadow-2xl flex flex-col gap-4 text-[#F4F4F2]">
+          <div className="relative w-[min(100%,32rem)] max-h-[90dvh] overflow-y-auto bg-[#141416]/95 border border-white/15 rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col gap-4 text-[#F4F4F2]">
             {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>
@@ -239,7 +247,7 @@ export default function LibraryView() {
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/10">
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-white/10">
                 <button
                   type="button"
                   onClick={() => setIsImportModalOpen(false)}

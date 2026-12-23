@@ -1,7 +1,7 @@
 import React, { useState, useContext, useEffect } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Volume2, Shield, Smile, Trash2, Check, Copy, Radio, Download, Smartphone, RefreshCw, HardDrive, WifiOff } from 'lucide-react';
-import { PageHeader } from '../components/shared';
+import { PageHeader, AdaptiveButton } from '../components/shared';
 import RecommendationsPrivacySection from '../components/recommendation/RecommendationsPrivacySection';
 import { AudioContext } from '../context/AudioContext';
 import { useLibraryStore } from '../store/useLibraryStore';
@@ -155,7 +155,7 @@ export default function SettingsView() {
   const currentMode = mode || privacyMode;
 
   return (
-    <div className="w-full h-full flex flex-col overflow-y-auto no-scrollbar px-2 py-1 pb-24">
+    <div className="w-full h-full flex flex-col overflow-y-auto overflow-x-hidden no-scrollbar px-2 py-1 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28">
       <PageHeader
         title="Settings"
         meta="AUDIO & PROFILE"
@@ -217,7 +217,7 @@ export default function SettingsView() {
         </section>
 
         {/* 2. PWA Application Installation */}
-        <section className="sc-card p-4 rounded-2xl">
+        <section className="sc-card @container p-4 rounded-2xl">
           <div className="flex items-center gap-2 mb-2">
             <Smartphone className="w-4 h-4 text-[#1ED760]" aria-hidden="true" />
             <h2 className="text-xs font-semibold text-[#F4F4F2] uppercase tracking-wider">
@@ -254,14 +254,15 @@ export default function SettingsView() {
             </div>
 
             {canInstall && (
-              <button
+              <AdaptiveButton
+                icon={Download}
+                label="Install App"
+                shortLabel="Install"
+                ariaLabel="Install Super Culture application"
+                expandAt="@sm"
+                variant="primary"
                 onClick={promptInstall}
-                aria-label="Install Super Culture application"
-                className="px-4 py-2 rounded-full bg-[#1ED760] text-[#0B0B0C] text-xs font-bold hover:scale-105 active:scale-95 transition cursor-pointer flex items-center gap-2 shrink-0 shadow-lg shadow-[#1ED760]/20"
-              >
-                <Download className="w-4 h-4" />
-                <span>Install App</span>
-              </button>
+              />
             )}
           </div>
         </section>
@@ -332,7 +333,7 @@ export default function SettingsView() {
             Choose whether your live audio telemetry and queue are broadcast to friends and live rooms.
           </p>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={() => {
                 setMode('public');
@@ -340,7 +341,7 @@ export default function SettingsView() {
                 showToast('Switched to Public Mode');
               }}
               aria-label="Set mode to Public"
-              className={`sc-pill flex-1 py-2 text-xs font-medium transition cursor-pointer ${
+              className={`sc-pill flex-1 min-w-[140px] py-2 px-3 text-xs font-medium transition cursor-pointer ${
                 currentMode === 'public'
                   ? '!bg-[#F4F4F2] !text-[#0B0B0C] font-semibold'
                   : 'bg-white/5 hover:bg-white/10 text-[#8A8A8E] hover:text-[#F4F4F2]'
@@ -355,7 +356,7 @@ export default function SettingsView() {
                 showToast('Switched to Private Mode');
               }}
               aria-label="Set mode to Private"
-              className={`sc-pill flex-1 py-2 text-xs font-medium transition cursor-pointer ${
+              className={`sc-pill flex-1 min-w-[140px] py-2 px-3 text-xs font-medium transition cursor-pointer ${
                 currentMode === 'private'
                   ? '!bg-[#F4F4F2] !text-[#0B0B0C] font-semibold'
                   : 'bg-white/5 hover:bg-white/10 text-[#8A8A8E] hover:text-[#F4F4F2]'
@@ -407,20 +408,20 @@ export default function SettingsView() {
         <RecommendationsPrivacySection />
 
         {/* 3c. Offline & Storage (Two-Tier Downloads + LRU Cache) */}
-        <section className="sc-card p-4 rounded-2xl space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <HardDrive className="w-4 h-4 text-[#1ED760]" aria-hidden="true" />
-              <h2 className="text-xs font-semibold text-[#F4F4F2] uppercase tracking-wider">
+        <section className="sc-card @container p-4 rounded-2xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <HardDrive className="w-4 h-4 text-[#1ED760] shrink-0" aria-hidden="true" />
+              <h2 className="text-xs font-semibold text-[#F4F4F2] uppercase tracking-wider truncate">
                 Offline & Storage
               </h2>
             </div>
-            <span className="text-[10px] font-mono text-[#8A8A8E]">
+            <span className="text-[10px] font-mono text-[#8A8A8E] shrink-0">
               {formatStorageBytes(storageStats.downloadsBytes)} saved · {formatStorageBytes(storageStats.cacheBytes)} cache
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.04] border border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.04] border border-white/10">
             <div className="min-w-0">
               <p className="text-xs font-semibold text-[#F4F4F2] flex items-center gap-1.5">
                 <WifiOff className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
@@ -469,22 +470,23 @@ export default function SettingsView() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
             <span className="text-[11px] text-[#8A8A8E]">
               Durable downloads ({storageStats.downloadsCount} tracks) are never auto-evicted.
             </span>
-            <button
+            <AdaptiveButton
+              icon={Trash2}
+              label="Clear Cache"
+              shortLabel="Clear"
+              expandAt="@sm"
+              variant="danger"
               onClick={handleClearStreamCache}
-              className="sc-pill px-3 py-1.5 bg-white/10 hover:bg-red-500/20 text-xs text-[#F4F4F2] hover:text-red-300 flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <Trash2 className="w-3 h-3" aria-hidden="true" />
-              <span>Clear Cache</span>
-            </button>
+            />
           </div>
         </section>
 
         {/* 4. Vault Storage & Clear History */}
-        <section className="sc-card p-4 rounded-2xl">
+        <section className="sc-card @container p-4 rounded-2xl">
           <div className="flex items-center justify-between mb-3">
             <div>
               <h2 className="text-xs font-semibold text-[#F4F4F2] uppercase tracking-wider">
@@ -502,46 +504,49 @@ export default function SettingsView() {
               <span className="font-mono text-xs text-[#F4F4F2] truncate">{guestId}</span>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <AdaptiveButton
+                icon={Copy}
+                label="Copy ID"
+                shortLabel="Copy"
+                ariaLabel="Copy guest session ID"
+                expandAt="@sm"
+                variant="secondary"
                 onClick={handleCopyGuestId}
-                aria-label="Copy guest session ID"
-                className="sc-pill px-3 py-1 bg-white/10 hover:bg-white/20 text-xs text-[#F4F4F2] flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Copy ID</span>
-              </button>
+              />
 
-              <button
+              <AdaptiveButton
+                icon={Trash2}
+                label="Clear History"
+                shortLabel="Clear"
+                ariaLabel="Clear listening history and search cache"
+                expandAt="@sm"
+                variant="danger"
                 onClick={handleClearHistory}
-                aria-label="Clear listening history and search cache"
-                className="sc-pill px-3 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 text-xs flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Clear History</span>
-              </button>
+              />
             </div>
           </div>
         </section>
 
         {/* 5. App Updates (GitHub Releases) */}
-        <section className="sc-card p-4 rounded-2xl">
-          <div className="flex items-center justify-between gap-3 mb-3">
+        <section className="sc-card @container p-4 rounded-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
             <div className="min-w-0 flex-1">
               <h2 className="text-xs font-semibold text-[#F4F4F2] uppercase tracking-wider">App Updates</h2>
               <p className="text-xs text-[#8A8A8E] mt-0.5 truncate">
                 Version {APP_VERSION} · {GITHUB_REPO}
               </p>
             </div>
-            <button
+            <AdaptiveButton
+              icon={RefreshCw}
+              loading={isCheckingUpdate}
+              label={isCheckingUpdate ? 'Checking…' : 'Check for Updates'}
+              shortLabel="Updates"
+              ariaLabel="Check for app updates"
+              expandAt="@sm"
+              variant="secondary"
               onClick={handleCheckUpdate}
-              disabled={isCheckingUpdate}
-              aria-label="Check for app updates"
-              className="sc-pill shrink-0 min-h-[36px] px-3 py-1 bg-white/10 hover:bg-white/20 text-xs text-[#F4F4F2] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>{isCheckingUpdate ? 'Checking…' : 'Check for Updates'}</span>
-            </button>
+            />
           </div>
 
           {updateError && <p className="text-xs text-red-400">Update check failed: {updateError}</p>}
@@ -566,7 +571,7 @@ export default function SettingsView() {
 
         {/* 6. Android Mobile App (Desktop Web only) */}
         {!Capacitor.isNativePlatform() && (
-          <section className="sc-card p-4 rounded-2xl">
+          <section className="sc-card @container p-4 rounded-2xl">
             <div className="flex items-center gap-2 mb-2">
               <Smartphone className="w-4 h-4 text-[#1ED760]" aria-hidden="true" />
               <h2 className="text-xs font-semibold text-[#F4F4F2] uppercase tracking-wider">
@@ -577,18 +582,19 @@ export default function SettingsView() {
               Experience Super Culture on your Android device with native background playback, lock-screen controls, safe-area edge-to-edge support, and offline audio caching.
             </p>
             <div className="flex flex-wrap items-center gap-2.5">
-              <button
+              <AdaptiveButton
+                icon={Download}
+                label="Download Android APK"
+                shortLabel="Get APK"
+                ariaLabel="Download Android APK"
+                expandAt="@md"
+                variant="primary"
                 onClick={() => openExternal(`https://github.com/${GITHUB_REPO}/releases/latest`)}
-                aria-label="Download Android APK"
-                className="sc-pill min-h-[36px] px-4 py-1.5 bg-[#1ED760] hover:bg-[#22e868] text-[#0B0B0C] font-semibold text-xs flex items-center gap-2 transition cursor-pointer shadow-md"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Download Android APK</span>
-              </button>
+              />
               <button
                 onClick={() => openExternal(`https://github.com/${GITHUB_REPO}/releases`)}
                 aria-label="View All Releases on GitHub"
-                className="sc-pill min-h-[36px] px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] text-xs font-medium flex items-center gap-1.5 transition cursor-pointer border border-white/10"
+                className="sc-pill min-h-[36px] px-3.5 py-1.5 bg-white/10 hover:bg-white/15 text-[#F4F4F2] text-xs font-medium flex items-center gap-1.5 transition cursor-pointer border border-white/10 shrink-0"
               >
                 <span>Release Notes</span>
               </button>

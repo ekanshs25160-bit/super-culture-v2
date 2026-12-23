@@ -94,7 +94,7 @@ export default function AddToPlaylistModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="sc-card w-full max-w-sm rounded-2xl p-5 border border-white/15 bg-[#111113] shadow-[0_24px_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[85vh] select-none"
+        className="sc-card w-[min(100%,24rem)] max-h-[90dvh] overflow-y-auto rounded-2xl p-5 border border-white/15 bg-[#111113] shadow-[0_24px_50px_rgba(0,0,0,0.85)] flex flex-col select-none"
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
@@ -125,7 +125,7 @@ export default function AddToPlaylistModal({
         </div>
 
         {/* Quick Inline "Create new playlist" Form */}
-        <form onSubmit={handleCreateAndAdd} className="flex gap-2 mb-3 shrink-0">
+        <form onSubmit={handleCreateAndAdd} className="flex flex-wrap sm:flex-nowrap gap-2 mb-3 shrink-0">
           <input
             ref={inputRef}
             type="text"
@@ -133,13 +133,13 @@ export default function AddToPlaylistModal({
             onChange={(e) => setNewPlaylistName(e.target.value)}
             placeholder="New playlist name..."
             aria-label="New playlist name"
-            className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-[#F4F4F2] placeholder-[#8A8A8E] outline-none focus:border-[#1ED760]/60 transition"
+            className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-[#F4F4F2] placeholder-[#8A8A8E] outline-none focus:border-[#1ED760]/60 transition"
           />
           <button
             type="submit"
             disabled={!newPlaylistName.trim() || isCreating}
             aria-label="Create playlist and add song"
-            className="sc-pill px-3 py-1.5 bg-[#1ED760] hover:bg-[#22e868] disabled:opacity-40 disabled:hover:bg-[#1ED760] text-black font-semibold text-xs flex items-center gap-1 transition cursor-pointer"
+            className="sc-pill shrink-0 px-3 py-1.5 bg-[#1ED760] hover:bg-[#22e868] disabled:opacity-40 disabled:hover:bg-[#1ED760] text-black font-semibold text-xs flex items-center gap-1 transition cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Create</span>

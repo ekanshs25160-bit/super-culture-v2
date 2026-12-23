@@ -22,7 +22,7 @@ export default function PlayerUtilities({
           if (e.key === 'Enter') onNextClick();
         }}
         aria-label={`Play next track ${nextTrack?.title || 'Up next'}`}
-        className="hidden sm:flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 hover:border-white/40 shadow-[0_4px_16px_rgba(0,0,0,0.85)] cursor-pointer transition max-w-[170px] min-w-0 shrink select-none"
+        className="hidden xl:flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 hover:border-white/40 shadow-[0_4px_16px_rgba(0,0,0,0.85)] cursor-pointer transition max-w-[170px] min-w-0 shrink select-none"
       >
         <CoverImage
           id="next-track-cover"
@@ -47,19 +47,19 @@ export default function PlayerUtilities({
           onClick={onToggleLyrics}
           aria-label={isLyricsOpen ? 'Close synced lyrics' : 'Open synced lyrics'}
           title="Synced Lyrics"
-          className={`hidden md:inline-flex shrink-0 min-h-[36px] px-3 rounded-full items-center justify-center gap-1.5 border transition cursor-pointer ${
+          className={`hidden lg:inline-flex shrink-0 min-h-[36px] px-3 rounded-full items-center justify-center gap-1.5 border transition cursor-pointer ${
             isLyricsOpen
               ? 'bg-[#1ED760]/15 border-[#1ED760]/45 text-[#1ED760]'
               : 'bg-white/10 hover:bg-white/20 border-white/15 text-[#F4F4F2]'
           }`}
         >
           <Mic2 className="w-3.5 h-3.5" aria-hidden="true" />
-          <span className="hidden lg:inline text-xs font-medium">Lyrics</span>
+          <span className="hidden xl:inline text-xs font-medium">Lyrics</span>
         </button>
       )}
 
-      {/* Speaker + Dark OLED Volume Slider (Hidden on < md; accessible via popover tray) */}
-      <div className="hidden md:flex items-center gap-1.5 text-[#8A8A8E]">
+      {/* Speaker + Dark OLED Volume Slider (Hidden on < lg; accessible via popover tray) */}
+      <div className="hidden lg:flex items-center gap-1.5 text-[#8A8A8E] shrink-0">
         {volumePct === 0 ? (
           <VolumeX className="w-4 h-4 text-[#8A8A8E] shrink-0" aria-hidden="true" />
         ) : (
@@ -69,7 +69,7 @@ export default function PlayerUtilities({
           ref={volumeTrackRef}
           onClick={onVolumeClick}
           aria-label="Adjust audio volume"
-          className="sc-oled-track w-16 lg:w-20 h-2 rounded-full p-[2px] overflow-hidden cursor-pointer flex items-center"
+          className="sc-oled-track w-16 xl:w-20 h-2 rounded-full p-[2px] overflow-hidden cursor-pointer flex items-center"
         >
           <div
             id="volume-fill"

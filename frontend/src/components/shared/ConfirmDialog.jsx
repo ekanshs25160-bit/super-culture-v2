@@ -40,7 +40,7 @@ export default function ConfirmDialog({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="sc-card w-full max-w-sm rounded-2xl p-5 sm:p-6 border border-white/15 bg-[#111113] shadow-[0_24px_50px_rgba(0,0,0,0.85)] flex flex-col select-none"
+        className="sc-card w-[min(100%,24rem)] max-h-[90dvh] overflow-y-auto rounded-2xl p-5 sm:p-6 border border-white/15 bg-[#111113] shadow-[0_24px_50px_rgba(0,0,0,0.85)] flex flex-col select-none"
       >
         <h2 id="confirm-dialog-title" className="text-sm sm:text-base font-semibold text-[#F4F4F2]">
           {title}
@@ -51,7 +51,7 @@ export default function ConfirmDialog({
           </p>
         )}
 
-        <div className="flex items-center justify-end gap-2.5 mt-5">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 mt-5">
           <button
             type="button"
             onClick={onCancel}

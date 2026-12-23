@@ -503,13 +503,9 @@ describe('Module purity & Home.jsx cleanliness', () => {
     }
   });
 
-  it('Home.jsx and BottomDiscoveryRow.jsx contain zero recommendation or mix UI', () => {
+  it('Home.jsx contains zero recommendation, mix, Heavy Rotation, or Memory Map UI', () => {
     const homeSrc = fs.readFileSync(
       path.join(SRC_ROOT, 'pages', 'Home.jsx'),
-      'utf8'
-    );
-    const discoverySrc = fs.readFileSync(
-      path.join(SRC_ROOT, 'components', 'BottomDiscoveryRow.jsx'),
       'utf8'
     );
     for (const forbidden of [
@@ -519,9 +515,11 @@ describe('Module purity & Home.jsx cleanliness', () => {
       'clusterMixes',
       'Your Mixes',
       'useRecommendationFeed',
+      'BottomDiscoveryRow',
+      'Heavy Rotation',
+      'Memory Map',
     ]) {
       assert.equal(homeSrc.includes(forbidden), false, `Home.jsx must not reference ${forbidden}`);
-      assert.equal(discoverySrc.includes(forbidden), false, `BottomDiscoveryRow.jsx must not reference ${forbidden}`);
     }
   });
 });

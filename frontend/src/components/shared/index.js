@@ -8,3 +8,5 @@ export { default as Wordmark } from '../Wordmark';
 export { default as CoverImage } from './CoverImage';
 export { default as AddToPlaylistModal } from './AddToPlaylistModal';
 export { default as ConfirmDialog } from './ConfirmDialog';
+export { default as AdaptiveButton } from './AdaptiveButton';
+export { default as PlaylistHero } from './PlaylistHero';

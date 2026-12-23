@@ -24,14 +24,14 @@ export default function PlayerTransport({
   onSeekClick,
 }) {
   return (
-    <div className="flex flex-col items-center justify-center w-full md:w-[40%] max-w-[520px]">
+    <div className="flex flex-col items-center justify-center w-full lg:w-[min(42vw,520px)] max-w-[520px] min-w-0">
       <div className="flex items-center gap-2 sm:gap-4 mb-1.5">
         {/* Shuffle (Desktop only; on mobile lives in tray/sheet) */}
         <button
           onClick={onToggleShuffle}
           aria-label="Toggle shuffle"
           title="Toggle shuffle"
-          className={`hidden md:inline-flex shrink-0 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-full items-center justify-center transition cursor-pointer ${
+          className={`hidden lg:inline-flex shrink-0 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-full items-center justify-center transition cursor-pointer ${
             isShuffle && !isMagicShuffle
               ? 'text-[#1ED760] drop-shadow-[0_0_8px_rgba(30,215,96,0.6)]'
               : isShuffle
@@ -50,7 +50,7 @@ export default function PlayerTransport({
             onClick={onToggleMagicShuffle}
             aria-label={isMagicShuffle ? 'Disable Magic Shuffle' : 'Enable Magic Shuffle'}
             title={isMagicShuffle ? 'Magic Shuffle ON (1 discovery every 5 songs)' : 'Magic Shuffle (1 discovery every 5 songs)'}
-            className={`hidden md:inline-flex shrink-0 min-w-[36px] min-h-[36px] rounded-full items-center justify-center transition cursor-pointer relative ${
+            className={`hidden lg:inline-flex shrink-0 min-w-[36px] min-h-[36px] rounded-full items-center justify-center transition cursor-pointer relative ${
               isMagicShuffle
                 ? 'text-[#1ED760] bg-[#1ED760]/15 border border-[#1ED760]/40 drop-shadow-[0_0_8px_rgba(30,215,96,0.55)]'
                 : 'text-[#8A8A8E] hover:text-white'
@@ -140,7 +140,7 @@ export default function PlayerTransport({
               ? 'Repeat: All Tracks'
               : 'Repeat: Off'
           }
-          className={`hidden md:inline-flex shrink-0 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-full items-center justify-center transition cursor-pointer relative ${
+          className={`hidden lg:inline-flex shrink-0 min-w-[36px] sm:min-w-[44px] min-h-[36px] sm:min-h-[44px] rounded-full items-center justify-center transition cursor-pointer relative ${
             isRepeat || repeatMode !== 'off'
               ? 'text-[#1ED760] drop-shadow-[0_0_8px_rgba(30,215,96,0.6)]'
               : 'text-[#8A8A8E] hover:text-white'

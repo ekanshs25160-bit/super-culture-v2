@@ -58,7 +58,7 @@ export default function StaleMoodBanner({ onRefresh, onOpenMoodPicker }) {
       className="sc-card p-3 sm:px-4 rounded-2xl border border-[#22c55e]/25 bg-[#121316]/95 flex flex-col gap-2.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 flex-1 min-w-[160px]">
+        <div className="flex items-center gap-2.5 flex-1 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-[#22c55e]/15 border border-[#22c55e]/30 flex items-center justify-center text-[#22c55e] shrink-0">
             <Clock className="w-4 h-4" aria-hidden="true" />
           </div>
@@ -72,7 +72,7 @@ export default function StaleMoodBanner({ onRefresh, onOpenMoodPicker }) {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           {model.visible && (
             <button
               type="button"

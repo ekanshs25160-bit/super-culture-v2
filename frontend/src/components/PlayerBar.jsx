@@ -189,7 +189,7 @@ export default function PlayerBar() {
             }}
           />
 
-          {/* 1. MOBILE MINI-PLAYER (< md) */}
+          {/* 1. MOBILE MINI-PLAYER (< lg) */}
           <div
             onClick={() => {
               if (currentTrack) setIsSheetOpen(true);
@@ -197,7 +197,7 @@ export default function PlayerBar() {
             role="button"
             tabIndex={0}
             aria-label="Open full screen now playing controls"
-            className="md:hidden sc-oled-bar px-3 py-2 flex items-center justify-between gap-3 relative overflow-hidden cursor-pointer active:scale-[0.99] transition select-none shadow-2xl"
+            className="lg:hidden sc-oled-bar px-3 py-2 flex items-center justify-between gap-3 relative overflow-hidden cursor-pointer active:scale-[0.99] transition select-none shadow-2xl"
           >
             {/* Hairline Progress Indicator */}
             <div className="absolute top-0 left-0 right-0 h-[2px] bg-white/10">
@@ -282,10 +282,10 @@ export default function PlayerBar() {
             </div>
           </div>
 
-          {/* 2. DESKTOP FULL OLED BAR (>= md) */}
-          <div className="hidden md:flex sc-oled-bar px-3 sm:px-4 py-2 sm:py-2.5 flex-row items-center justify-between gap-4">
+          {/* 2. DESKTOP FULL OLED BAR (>= lg) */}
+          <div className="hidden lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sc-oled-bar px-3 sm:px-4 py-2 sm:py-2.5 items-center gap-4">
             {/* LEFT: Album Art, Track Title, Artist, Heart, Add Button */}
-            <div className="flex items-center gap-2.5 sm:gap-3 w-[30%] min-w-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 w-full">
               {!isEmptyPlayer && currentTrack ? (
                 <div id="player-left-active" className="flex items-center gap-2.5 sm:gap-3 min-w-0 w-full">
                   <div className="relative w-10 h-10 sm:w-12 sm:h-12 shrink-0">
@@ -397,7 +397,7 @@ export default function PlayerBar() {
             />
 
             {/* RIGHT: "UP NEXT" Pill & Volume (Desktop) */}
-            <div className="flex items-center justify-end gap-2 w-[30%] shrink-0">
+            <div className="flex items-center justify-end gap-2 min-w-0 w-full">
               <PlayerUtilities
                 nextTrack={nextTrack}
                 volumeTrackRef={volumeTrackRef}
@@ -416,7 +416,7 @@ export default function PlayerBar() {
       {isLyricsOpen && (
         <aside
           aria-label="Synced lyrics"
-          className="hidden md:flex fixed top-16 right-4 bottom-24 w-[360px] max-w-[90vw] z-50 rounded-3xl bg-[#111114]/96 border border-white/15 shadow-2xl p-4 flex-col min-h-0"
+          className="hidden lg:flex fixed top-16 right-4 bottom-24 w-[min(360px,calc(100vw-2rem))] z-50 rounded-3xl bg-[#111114]/96 border border-white/15 shadow-2xl p-4 flex-col min-h-0"
         >
           <LyricsPanel onClose={() => setIsLyricsOpen(false)} />
         </aside>

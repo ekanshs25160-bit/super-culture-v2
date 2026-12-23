@@ -15,7 +15,7 @@ export default function FollowedView() {
   };
 
   return (
-    <div className="w-full h-full flex flex-col overflow-y-auto no-scrollbar px-2 py-1 pb-24">
+    <div className="w-full h-full flex flex-col overflow-y-auto overflow-x-hidden no-scrollbar px-2 py-1 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28">
       <PageHeader
         title="Followed Artists"
         meta={`${followedArtists.length} ARTISTS`}
@@ -23,7 +23,7 @@ export default function FollowedView() {
       />
 
       {followedArtists.length > 0 ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(145px,1fr))] gap-3.5">
           {followedArtists.map((artist) => (
             <div
               key={artist.id || artist.name}

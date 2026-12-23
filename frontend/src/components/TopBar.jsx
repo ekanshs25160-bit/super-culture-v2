@@ -1,6 +1,6 @@
 import { useState, useContext, useEffect, useRef, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Search, Bell, Settings, Maximize2, Minimize2, Globe, Lock, Heart, ListMusic, X, WifiOff } from 'lucide-react';
+import { Search, Bell, Settings, Globe, Lock, Heart, ListMusic, X, WifiOff } from 'lucide-react';
 import { AudioContext } from '../context/AudioContext';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useUiStore } from '../store/useUiStore';
@@ -97,7 +97,6 @@ export default function TopBar() {
 
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
 
   const notifRef = useRef(null);
   const settingsRef = useRef(null);
@@ -162,15 +161,6 @@ export default function TopBar() {
 
     return () => clearTimeout(timer);
   }, [searchVal, isSuggestOpen]);
-
-  // Track Fullscreen changes
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
-  }, []);
 
   // ⌘K shortcut listener & click-outside to close popovers
   useEffect(() => {
@@ -257,14 +247,6 @@ export default function TopBar() {
     }
   };
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    } else {
-      document.exitFullscreen().catch(() => {});
-    }
-  };
-
   const getTelemetryModeLabel = () => {
     if (isAiDjActive) return 'AI DJ ACTIVE';
     const active = mode || privacyMode;
@@ -284,7 +266,7 @@ export default function TopBar() {
       className="relative z-30 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5 pb-2 shrink-0 select-none"
     >
       {/* Left: Hamburger (Mobile) + Wordmark + Frosted Pill Search */}
-      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+      <div className="flex items-center gap-2 sm:gap-2.5 flex-1 min-w-0">
         {/* Animated Hamburger-to-Cross Button (Mobile/Tablet only) */}
         <button
           onClick={toggleMobileMenu}
@@ -316,10 +298,10 @@ export default function TopBar() {
         </div>
 
         {/* Frosted Pill Search Input Form + Suggestions Dropdown */}
-        <div ref={searchWrapRef} className="relative">
+        <div ref={searchWrapRef} className="relative flex-1 min-w-0 max-w-[340px]">
           <form
             onSubmit={handleSearchSubmit}
-            className="sc-pill flex items-center gap-2 px-3 sm:px-4 h-9 sm:h-10 w-[140px] xs:w-[180px] sm:w-[260px] md:w-[310px] focus-within:border-white/30 focus-within:bg-white/14"
+            className="sc-pill flex items-center gap-2 px-3 sm:px-4 h-9 sm:h-10 w-full min-w-0 focus-within:border-white/30 focus-within:bg-white/14"
           >
             <Search className="w-3.5 h-3.5 text-[#8A8A8E] shrink-0" aria-hidden="true" />
             <input
@@ -364,7 +346,7 @@ export default function TopBar() {
             <div
               role="listbox"
               aria-label="Search suggestions"
-              className="absolute left-0 right-0 sm:right-auto sm:w-[330px] mt-2 rounded-2xl bg-[#141418]/98 backdrop-blur-xl border border-white/15 shadow-2xl py-1.5 z-50 max-h-[340px] overflow-y-auto no-scrollbar"
+              className="absolute left-0 mt-2 w-[min(330px,calc(100vw-1.5rem))] rounded-2xl bg-[#141418]/98 backdrop-blur-xl border border-white/15 shadow-2xl py-1.5 z-50 max-h-[340px] overflow-y-auto no-scrollbar"
             >
               {dropdownItems.map((item, idx) => {
                 const isActive = idx === activeIndex;
@@ -417,35 +399,37 @@ export default function TopBar() {
         </div>
       </div>
 
-      {/* Right: Segmented Pill "Public | Private" + Utility Pill + Fullscreen */}
+      {/* Right: Segmented Pill "Public | Private" + Utility Pill */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-        {/* Segmented Pill: Public | Private (Hidden on small mobile) */}
-        <div className="hidden sm:flex sc-pill p-1 items-center h-9 sm:h-10">
+        {/* Segmented Pill: Public | Private (Hidden below lg; icon-only at lg, labeled at xl+) */}
+        <div className="hidden lg:flex sc-pill p-1 items-center h-9 sm:h-10 shrink-0">
           <button
             id="btn-mode-public"
             onClick={() => { setMode('public'); setPrivacyMode('public'); }}
+            title="Public Mode"
             aria-label="Set session mode to public"
-            className={`h-7 sm:h-8 px-2.5 sm:px-3.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`h-7 sm:h-8 px-2.5 xl:px-3.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               currentMode === 'public'
                 ? 'bg-[#F4F4F2] text-[#0B0B0C] shadow-sm font-semibold'
                 : 'text-[#8A8A8E] hover:text-[#F4F4F2]'
             }`}
           >
-            <Globe className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Public</span>
+            <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden xl:inline">Public</span>
           </button>
           <button
             id="btn-mode-private"
             onClick={() => { setMode('private'); setPrivacyMode('private'); }}
+            title="Private Mode"
             aria-label="Set session mode to private"
-            className={`h-7 sm:h-8 px-2.5 sm:px-3.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`h-7 sm:h-8 px-2.5 xl:px-3.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               currentMode === 'private'
                 ? 'bg-[#F4F4F2] text-[#0B0B0C] shadow-sm font-semibold'
                 : 'text-[#8A8A8E] hover:text-[#F4F4F2]'
             }`}
           >
-            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Private</span>
+            <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden xl:inline">Private</span>
           </button>
         </div>
 
@@ -477,6 +461,10 @@ export default function TopBar() {
               {isSettingsOpen && (
                 <QuickSettingsPopover
                   currentMode={currentMode}
+                  onSetMode={(nextMode) => {
+                    setMode(nextMode);
+                    setPrivacyMode(nextMode);
+                  }}
                   onClose={() => setIsSettingsOpen(false)}
                 />
               )}
@@ -497,19 +485,6 @@ export default function TopBar() {
             </button>
           </div>
         </div>
-
-        {/* Fullscreen Button in TopBar */}
-        <button
-          onClick={toggleFullscreen}
-          aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-          className="sc-pill w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#F4F4F2]/80 hover:text-white transition cursor-pointer"
-        >
-          {isFullscreen ? (
-            <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
-          ) : (
-            <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
-          )}
-        </button>
       </div>
     </header>
   );

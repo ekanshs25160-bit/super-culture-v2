@@ -100,7 +100,7 @@ export default function GenreView() {
   };
 
   return (
-    <div className="w-full h-full flex flex-col justify-between overflow-y-auto no-scrollbar px-2 py-1">
+    <div className="w-full h-full flex flex-col justify-between overflow-y-auto overflow-x-hidden no-scrollbar px-2 py-1 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28">
       <div ref={topRef}>
         {/* Standardized PageHeader with Back Button, Genre Title, and Metadata */}
         <PageHeader
@@ -126,7 +126,7 @@ export default function GenreView() {
           </div>
         ) : currentTracks.length > 0 ? (
           /* Responsive CSS Grid */
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
             {currentTracks.map((track) => {
               const isCurrent =
                 currentTrack?.id === track.id ||
@@ -214,11 +214,11 @@ export default function GenreView() {
 
       {/* Pagination Controls */}
       {!loading && totalPages > 1 && (
-        <div className="flex items-center justify-center gap-3.5 pt-4 pb-36">
+        <div className="flex flex-wrap items-center justify-center gap-3.5 pt-4 pb-6">
           <button
             onClick={() => handlePageChange(Math.max(1, currentPage - 1))}
             disabled={currentPage === 1}
-            className="sc-pill px-4 py-1.5 text-xs font-medium text-[#F4F4F2] disabled:opacity-30 disabled:cursor-not-allowed hover:text-white cursor-pointer transition shadow-md"
+            className="sc-pill px-4 py-1.5 text-xs font-medium text-[#F4F4F2] disabled:opacity-30 disabled:cursor-not-allowed hover:text-white cursor-pointer transition shadow-md shrink-0"
           >
             Previous Page
           </button>
@@ -228,13 +228,12 @@ export default function GenreView() {
           <button
             onClick={() => handlePageChange(Math.min(totalPages, currentPage + 1))}
             disabled={currentPage === totalPages}
-            className="sc-pill px-4 py-1.5 text-xs font-medium text-[#F4F4F2] disabled:opacity-30 disabled:cursor-not-allowed hover:text-white cursor-pointer transition shadow-md"
+            className="sc-pill px-4 py-1.5 text-xs font-medium text-[#F4F4F2] disabled:opacity-30 disabled:cursor-not-allowed hover:text-white cursor-pointer transition shadow-md shrink-0"
           >
             Next Page
           </button>
         </div>
       )}
-      {!loading && totalPages <= 1 && <div className="h-32 w-full shrink-0" aria-hidden="true" />}
     </div>
   );
 }

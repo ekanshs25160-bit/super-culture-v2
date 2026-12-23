@@ -18,7 +18,7 @@ import { useUiStore } from '../store/useUiStore';
 import CoverImage from './shared/CoverImage';
 import Skeleton from './shared/Skeleton';
 
-export default function LeftSidebar() {
+export default function LeftSidebar({ inDrawer = false }) {
   const { showToast } = useAudio();
   const openCsvImport = useUiStore((s) => s.openCsvImport);
 
@@ -61,9 +61,15 @@ export default function LeftSidebar() {
   };
 
   return (
-    <aside className="h-full min-h-0 overflow-y-auto no-scrollbar flex flex-col gap-3 w-full pointer-events-auto">
+    <aside
+      className={`h-full min-h-0 overflow-y-auto overscroll-contain no-scrollbar flex flex-col gap-3 w-full pointer-events-auto ${
+        inDrawer
+          ? 'pb-4'
+          : 'pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28'
+      }`}
+    >
       {/* CARD A: NAVIGATION CARD */}
-      <nav className="sc-card sc-card-hover p-4 shrink-0" aria-label="Main Navigation">
+      <nav className="sc-card sc-card-hover p-3 sm:p-4 shrink-0" aria-label="Main Navigation">
         <ul className="space-y-1 text-xs font-medium">
           {navItems.map((item) => (
             <li key={item.id}>
@@ -71,7 +77,9 @@ export default function LeftSidebar() {
                 to={item.to}
                 end={item.to === '/'}
                 className={({ isActive }) =>
-                  `nav-btn w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl transition text-left cursor-pointer ${
+                  `nav-btn w-full ${
+                    inDrawer ? 'min-h-[44px]' : 'min-h-[38px] sm:min-h-[40px]'
+                  } flex items-center justify-between gap-2 px-3 py-2 rounded-xl transition text-left cursor-pointer ${
                     isActive
                       ? 'nav-item-active text-[#F4F4F2]'
                       : 'text-[#8A8A8E] hover:text-[#F4F4F2] hover:bg-white/5'
@@ -82,14 +90,14 @@ export default function LeftSidebar() {
                   const Icon = item.icon;
                   return (
                     <>
-                      <span className="flex items-center gap-3">
-                        <span className={isActive ? 'text-[#1ED760]' : 'text-current'}>
+                      <span className="flex items-center gap-3 min-w-0 flex-1">
+                        <span className={isActive ? 'text-[#1ED760] shrink-0' : 'text-current shrink-0'}>
                           <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                         </span>
-                        <span>{item.label}</span>
+                        <span className="truncate">{item.label}</span>
                       </span>
                       {item.badge && (
-                        <span className="meta-label text-[9px] px-1.5 py-0.5 rounded bg-[#1ED760]/15 text-[#1ED760]">
+                        <span className="meta-label text-[9px] px-1.5 py-0.5 rounded bg-[#1ED760]/15 text-[#1ED760] shrink-0">
                           {item.badge}
                         </span>
                       )}
@@ -103,15 +111,15 @@ export default function LeftSidebar() {
       </nav>
 
       {/* CARD C: LIBRARY CARD */}
-      <section className="sc-card sc-card-hover p-4 flex-1 flex flex-col min-h-0">
-        <div className="flex items-center justify-between mb-3 shrink-0">
+      <section className="sc-card sc-card-hover p-3 sm:p-4 shrink-0 flex flex-col">
+        <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
           <div
             onClick={() => navigate('/library')}
-            className="flex items-center gap-2 text-xs font-semibold text-[#F4F4F2] cursor-pointer hover:text-[#1ED760] transition"
+            className="flex items-center gap-2 text-xs font-semibold text-[#F4F4F2] cursor-pointer hover:text-[#1ED760] transition min-w-0 flex-1"
           >
-            <span>Library</span>
+            <span className="truncate">Library</span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Import CSV Button */}
             <button
               onClick={(e) => {
@@ -120,7 +128,7 @@ export default function LeftSidebar() {
               }}
               aria-label="Import Playlist from CSV"
               title="Import Playlist from CSV"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#F4F4F2] hover:text-[#1ED760] transition cursor-pointer min-w-[32px] min-h-[32px]"
+              className="w-8 h-8 sm:w-7 sm:h-7 shrink-0 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#F4F4F2] hover:text-[#1ED760] transition cursor-pointer min-w-[32px] min-h-[32px]"
             >
               <Upload className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
             </button>
@@ -128,7 +136,7 @@ export default function LeftSidebar() {
             <button
               onClick={handleCreatePlaylist}
               aria-label="Create Playlist"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#F4F4F2] transition cursor-pointer min-w-[32px] min-h-[32px]"
+              className="w-8 h-8 sm:w-7 sm:h-7 shrink-0 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#F4F4F2] transition cursor-pointer min-w-[32px] min-h-[32px]"
             >
               <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
             </button>
@@ -136,14 +144,14 @@ export default function LeftSidebar() {
             <button
               onClick={() => navigate('/library')}
               aria-label="Expand Library"
-              className="w-8 h-8 sm:w-7 sm:h-7 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#F4F4F2] transition cursor-pointer min-w-[32px] min-h-[32px]"
+              className="w-8 h-8 sm:w-7 sm:h-7 shrink-0 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#F4F4F2] transition cursor-pointer min-w-[32px] min-h-[32px]"
             >
               <ArrowUpRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        <div id="library-list" className="space-y-2 overflow-y-auto no-scrollbar flex-1 min-h-0">
+        <div id="library-list" className="space-y-2">
           {/* Loading Glass Skeletons */}
           {loading && (
             <div className="space-y-2">

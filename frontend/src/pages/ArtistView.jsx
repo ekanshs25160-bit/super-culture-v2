@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Play, ArrowLeft, UserCheck, UserPlus, Disc3, ChevronLeft, ChevronRight } from 'lucide-react';
-import { TrackRow, CoverImage, EmptyState, Skeleton } from '../components/shared';
+import { TrackRow, CoverImage, EmptyState, Skeleton, AdaptiveButton } from '../components/shared';
 import { useAudio } from '../hooks/useAudio';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { apiClient } from '../services/api';
@@ -106,22 +106,22 @@ export default function ArtistView() {
   const paginatedTracks = tracks.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
-    <div className="w-full h-full flex flex-col overflow-y-auto no-scrollbar px-2 py-1 pb-24">
+    <div className="w-full h-full flex flex-col overflow-y-auto overflow-x-hidden no-scrollbar px-2 py-1 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28">
       {/* Top Back Navigation Bar */}
-      <div className="flex items-center gap-3 mb-4 shrink-0">
-        <button
+      <div className="@container flex flex-wrap items-center gap-3 mb-4 shrink-0">
+        <AdaptiveButton
+          icon={ArrowLeft}
+          label="Back"
+          ariaLabel="Go back"
+          expandAt="@sm"
+          variant="ghost"
           onClick={() => navigate(-1)}
-          aria-label="Go back"
-          className="sc-pill px-3 py-1.5 bg-white/5 hover:bg-white/10 text-xs text-[#8A8A8E] hover:text-[#F4F4F2] flex items-center gap-1.5 transition cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Back</span>
-        </button>
+        />
         <span className="meta-label text-[10px] text-[#8A8A8E]">ARTIST DISCOGRAPHY</span>
       </div>
 
       {/* Hero Header Card */}
-      <section className="sc-card p-6 mb-5 rounded-2xl flex flex-col sm:flex-row items-center sm:items-end gap-6 relative overflow-hidden">
+      <section className="sc-card @container p-4 sm:p-6 mb-5 rounded-2xl flex flex-col @md:flex-row items-center @md:items-end gap-4 sm:gap-6 relative overflow-hidden">
         <div className="relative w-28 h-28 sm:w-36 sm:h-36 rounded-2xl overflow-hidden border border-white/15 bg-black/50 shadow-2xl shrink-0">
           <CoverImage
             src={avatarUrl}
@@ -135,45 +135,40 @@ export default function ArtistView() {
           <span className="meta-label text-[10px] text-[#1ED760] mb-1.5 block">
             VERIFIED ARTIST • ARCHIVE CATALOG
           </span>
-          <h1 className="font-serif italic text-3xl sm:text-4xl font-semibold text-[#F4F4F2] tracking-tight leading-tight mb-2 truncate">
+          <h1 className="font-serif italic text-2xl sm:text-3xl lg:text-4xl font-semibold text-[#F4F4F2] tracking-tight leading-tight mb-2 truncate">
             {artistName}
           </h1>
           <p className="text-xs text-[#8A8A8E] mb-4">
             {passedGenre ? `${passedGenre} • ` : ''}{tracks.length} recordings indexed in archive
           </p>
 
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
-            <button
-              onClick={handlePlayArtist}
+          <div className="flex flex-wrap items-center justify-center @md:justify-start gap-2.5">
+            <AdaptiveButton
+              icon={Play}
+              label="Play Catalog"
+              shortLabel="Play"
+              ariaLabel={`Play ${artistName}`}
+              expandAt="@sm"
+              variant="primary"
+              iconClassName="fill-current ml-0.5"
               disabled={tracks.length === 0}
-              aria-label={`Play ${artistName}`}
-              className="sc-pill px-4 py-2 bg-[#1ED760] hover:bg-[#22e868] disabled:opacity-40 text-[#0B0B0C] font-semibold text-xs flex items-center gap-2 transition cursor-pointer shadow-lg"
-            >
-              <Play className="w-3.5 h-3.5 fill-current ml-0.5" aria-hidden="true" />
-              <span>Play Catalog</span>
-            </button>
+              onClick={handlePlayArtist}
+            />
 
-            <button
+            <AdaptiveButton
+              icon={isFollowing ? UserCheck : UserPlus}
+              label={isFollowing ? 'Following' : 'Follow'}
+              ariaLabel={isFollowing ? `Unfollow ${artistName}` : `Follow ${artistName}`}
+              expandAt="@sm"
+              variant="secondary"
+              iconClassName={isFollowing ? 'text-[#1ED760]' : ''}
               onClick={handleToggleFollow}
-              aria-label={isFollowing ? `Unfollow ${artistName}` : `Follow ${artistName}`}
-              className={`sc-pill px-3.5 py-2 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer ${
+              className={
                 isFollowing
-                  ? 'bg-white/15 text-[#1ED760] border border-[#1ED760]/40'
-                  : 'bg-white/10 hover:bg-white/15 text-[#F4F4F2]'
-              }`}
-            >
-              {isFollowing ? (
-                <>
-                  <UserCheck className="w-3.5 h-3.5 text-[#1ED760]" aria-hidden="true" />
-                  <span>Following</span>
-                </>
-              ) : (
-                <>
-                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>+ Follow</span>
-                </>
-              )}
-            </button>
+                  ? '!bg-white/15 !text-[#1ED760] !border-[#1ED760]/40'
+                  : ''
+              }
+            />
           </div>
         </div>
       </section>
@@ -216,31 +211,30 @@ export default function ArtistView() {
 
             {/* Pagination Controls */}
             {totalPages > 1 && (
-              <div className="flex items-center justify-center gap-3 pt-3 pb-36">
-                <button
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+              <div className="@container flex flex-wrap items-center justify-center gap-3 pt-3 pb-6">
+                <AdaptiveButton
+                  icon={ChevronLeft}
+                  label="Previous"
+                  ariaLabel="Previous recordings page"
+                  expandAt="@sm"
+                  variant="ghost"
                   disabled={page <= 1}
-                  aria-label="Previous recordings page"
-                  className="sc-pill px-3 py-1.5 bg-white/5 hover:bg-white/10 disabled:opacity-30 text-xs text-[#F4F4F2] flex items-center gap-1 transition cursor-pointer"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  <span>Previous</span>
-                </button>
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                />
                 <span className="text-xs font-mono text-[#8A8A8E]">
                   {page} / {totalPages}
                 </span>
-                <button
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                <AdaptiveButton
+                  icon={ChevronRight}
+                  label="Next"
+                  ariaLabel="Next recordings page"
+                  expandAt="@sm"
+                  variant="ghost"
                   disabled={page >= totalPages}
-                  aria-label="Next recordings page"
-                  className="sc-pill px-3 py-1.5 bg-white/5 hover:bg-white/10 disabled:opacity-30 text-xs text-[#F4F4F2] flex items-center gap-1 transition cursor-pointer"
-                >
-                  <span>Next</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                />
               </div>
             )}
-            {totalPages <= 1 && <div className="h-32 w-full shrink-0" aria-hidden="true" />}
           </>
         ) : (
           <EmptyState

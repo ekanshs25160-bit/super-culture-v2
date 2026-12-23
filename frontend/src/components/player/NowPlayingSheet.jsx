@@ -121,7 +121,7 @@ export default function NowPlayingSheet({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="fixed inset-0 z-50 bg-[#0B0B0C]/98 md:backdrop-blur-3xl flex flex-col justify-between overflow-hidden select-none animate-in slide-in-from-bottom duration-300"
+      className="fixed inset-0 z-50 bg-[#0B0B0C]/98 md:backdrop-blur-3xl flex flex-col justify-between overflow-y-auto overscroll-contain select-none animate-in slide-in-from-bottom duration-300"
     >
       {/* 1. Header with Drag Handle & Close */}
       <div className="flex flex-col items-center shrink-0 w-full mb-3">
@@ -176,7 +176,11 @@ export default function NowPlayingSheet({
       </div>
 
       {/* 2. Main Middle Canvas (Album Art, Queue List, or Synced Lyrics) */}
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-4 w-full max-w-md mx-auto overflow-hidden">
+      <div
+        className={`flex-1 flex flex-col items-center justify-center px-2 sm:px-4 w-full max-w-md mx-auto ${
+          showLyrics || showQueue ? 'min-h-[220px] overflow-hidden' : 'min-h-fit py-2'
+        }`}
+      >
         {showLyrics ? (
           <div
             onTouchStart={(e) => e.stopPropagation()}
@@ -243,7 +247,7 @@ export default function NowPlayingSheet({
         ) : (
           <div className="w-full flex flex-col items-center justify-center">
             {/* Artwork Container */}
-            <div className="w-56 h-56 sm:w-64 sm:h-64 md:w-72 md:h-72 max-w-[72vw] max-h-[38vh] aspect-square rounded-2xl sm:rounded-3xl overflow-hidden border border-white/15 shadow-2xl relative mb-4 sm:mb-6 shrink-0">
+            <div className="w-[min(70vw,32vh,320px)] h-[min(70vw,32vh,320px)] aspect-square rounded-2xl sm:rounded-3xl overflow-hidden border border-white/15 shadow-2xl relative mb-4 sm:mb-6 shrink-0">
               <CoverImage
                 src={currentTrack.cover}
                 alt={currentTrack.title}

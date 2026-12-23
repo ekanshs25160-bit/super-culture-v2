@@ -349,12 +349,8 @@ describe('UI wiring, live refresh & Home cleanliness', () => {
     assert.ok(viewSrc.includes('MIN_MIX_TRACKS_TO_SHOW'), 'MagicVibeView must use lowered 5-track mix threshold');
   });
 
-  it('keeps Home.jsx and BottomDiscoveryRow.jsx free of recommendation/mix UI', () => {
+  it('keeps Home.jsx free of recommendation, mix, Heavy Rotation, and Memory Map UI', () => {
     const homeSrc = fs.readFileSync(path.join(SRC_ROOT, 'pages', 'Home.jsx'), 'utf8');
-    const discoverySrc = fs.readFileSync(
-      path.join(SRC_ROOT, 'components', 'BottomDiscoveryRow.jsx'),
-      'utf8'
-    );
     for (const forbidden of [
       'RecommendationShelf',
       'StaleMoodBanner',
@@ -363,9 +359,11 @@ describe('UI wiring, live refresh & Home cleanliness', () => {
       'Your Mixes',
       'useRecommendationFeed',
       'featuresVersion',
+      'BottomDiscoveryRow',
+      'Heavy Rotation',
+      'Memory Map',
     ]) {
       assert.equal(homeSrc.includes(forbidden), false, `Home.jsx must not reference ${forbidden}`);
-      assert.equal(discoverySrc.includes(forbidden), false, `BottomDiscoveryRow.jsx must not reference ${forbidden}`);
     }
   });
 });

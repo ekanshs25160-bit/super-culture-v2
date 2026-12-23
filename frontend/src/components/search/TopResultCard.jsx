@@ -26,7 +26,7 @@ export default function TopResultCard({ track, onPlay, query = '' }) {
   };
 
   return (
-    <div className="lg:col-span-5 flex flex-col">
+    <div className="xl:col-span-5 flex flex-col min-w-0">
       <div className="flex items-center justify-between mb-2">
         <span className="meta-label text-[#8A8A8E]">TOP RESULT</span>
         {track.artist && (

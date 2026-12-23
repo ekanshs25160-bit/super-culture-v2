@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import AdaptiveButton from './AdaptiveButton';
 
 /**
  * Standardized PageHeader component across all center canvas views.
@@ -27,7 +28,7 @@ export default function PageHeader({
   };
 
   return (
-    <header className="w-full flex flex-col gap-1 mb-4 pt-0.5 shrink-0 text-left">
+    <header className="@container w-full flex flex-col gap-1 mb-4 pt-0.5 shrink-0 text-left">
       {/* Top Monospace Telemetry Meta Line */}
       {meta && (
         <div className="flex items-center gap-1.5 mb-0.5">
@@ -39,17 +40,18 @@ export default function PageHeader({
       )}
 
       {/* Main Title Row with Optional Back Button & Actions */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 min-w-0">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 sm:flex-1">
+      <div className="flex flex-col @md:flex-row @md:flex-wrap @md:items-center @md:justify-between gap-2.5 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 @md:flex-1">
           {(backTo || onBack) && (
-            <button
+            <AdaptiveButton
+              icon={ArrowLeft}
+              label={backLabel}
+              title={`Back to ${backLabel}`}
+              ariaLabel={`Go back to ${backLabel}`}
+              expandAt="@sm"
+              variant="ghost"
               onClick={handleBack}
-              aria-label={`Go back to ${backLabel}`}
-              className="sc-pill min-h-[36px] px-3 py-1 text-xs text-[#F4F4F2] hover:text-white flex items-center gap-1.5 transition cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{backLabel}</span>
-            </button>
+            />
           )}
           <h1 className="font-serif italic text-2xl sm:text-3xl lg:text-4xl font-semibold text-[#F4F4F2] tracking-tight truncate">
             {title}
@@ -57,7 +59,7 @@ export default function PageHeader({
         </div>
 
         {children && (
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto max-w-full min-w-0">
+          <div className="flex flex-wrap items-center gap-2 w-full @md:w-auto max-w-full min-w-0">
             {children}
           </div>
         )}

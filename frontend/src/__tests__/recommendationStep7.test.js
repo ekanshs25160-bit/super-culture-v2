@@ -291,16 +291,16 @@ describe('Step 7: UI integration helpers', () => {
       assert.doesNotMatch(src, /\b(?:window|document|localStorage)\b|@capacitor\/|from\s+['"]react['"]/);
     });
 
-    it('keeps Home.jsx and BottomDiscoveryRow.jsx completely free of recommendation UI', () => {
+    it('keeps Home.jsx completely free of recommendation, Heavy Rotation, and Memory Map UI', () => {
       const home = fs.readFileSync(path.join(SRC, 'pages/Home.jsx'), 'utf8');
       assert.doesNotMatch(
         home,
-        /RecommendationShelf|StaleMoodBanner|ColdStartCard|useRecommendationFeed|recommendation\//
+        /RecommendationShelf|StaleMoodBanner|ColdStartCard|useRecommendationFeed|recommendation\/|BottomDiscoveryRow|Heavy Rotation|Memory Map/
       );
-      const bottomRow = fs.readFileSync(path.join(SRC, 'components/BottomDiscoveryRow.jsx'), 'utf8');
-      assert.doesNotMatch(
-        bottomRow,
-        /RecommendationShelf|StaleMoodBanner|ColdStartCard|useRecommendationFeed|recommendation\//
+      assert.equal(
+        fs.existsSync(path.join(SRC, 'components/BottomDiscoveryRow.jsx')),
+        false,
+        'BottomDiscoveryRow.jsx should be deleted'
       );
     });
 
@@ -313,7 +313,7 @@ describe('Step 7: UI integration helpers', () => {
       // Mobile drawer in App.jsx reuses LeftSidebar and keeps /magic-vibe route mounted
       const app = fs.readFileSync(path.join(SRC, 'App.jsx'), 'utf8');
       assert.match(app, /path="\/magic-vibe"\s+element=\{<MagicVibeView\s*\/>\}/);
-      assert.match(app, /mobileTab === 'nav'\s*\?\s*<LeftSidebar\s*\/>/);
+      assert.match(app, /mobileTab === 'nav'\s*\?\s*<LeftSidebar(?:\s+inDrawer)?\s*\/>/);
     });
 
     it('MagicVibeView.jsx renders Recommendations header, mood selector, shelves, and empty fallback', () => {

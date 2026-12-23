@@ -68,19 +68,19 @@ function AppLayout() {
       <TopBar />
 
       {/* 2. Middle Spatial Workspace */}
-      <main className="relative z-20 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 px-3 sm:px-5 pt-1 pb-2 items-start pointer-events-none min-h-0 overflow-hidden">
+      <main className="relative z-20 flex-1 grid grid-cols-1 lg:grid-cols-[minmax(210px,250px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(220px,260px)_minmax(0,1fr)_minmax(220px,260px)] gap-3 px-3 sm:px-5 pt-1 pb-2 items-stretch pointer-events-none min-h-0 overflow-hidden">
         {/* Left Column (Desktop only) */}
-        <div className="hidden lg:flex lg:col-span-4 xl:col-span-3 h-full min-h-0 pointer-events-auto">
+        <div className="hidden lg:flex h-full min-h-0 min-w-0 pointer-events-auto">
           <LeftSidebar />
         </div>
 
         {/* Center Canvas */}
-        <div className="col-span-12 lg:col-span-8 xl:col-span-6 h-full flex flex-col justify-start pb-2 pointer-events-auto min-h-0 overflow-hidden w-full">
+        <div className="@container min-w-0 h-full flex flex-col justify-start pb-0 pointer-events-auto min-h-0 overflow-hidden w-full">
           <Outlet />
         </div>
 
         {/* Right Column (Large desktop only) */}
-        <div className="hidden xl:flex xl:col-span-3 h-full min-h-0 pointer-events-auto">
+        <div className="hidden 2xl:flex h-full min-h-0 min-w-0 pointer-events-auto">
           <RightSidebar />
         </div>
       </main>
@@ -102,7 +102,7 @@ function AppLayout() {
               paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
               paddingLeft: 'max(1rem, env(safe-area-inset-left, 0px))',
             }}
-            className="relative w-[85vw] max-w-[340px] h-full bg-[#0B0B0C]/95 border-r border-white/10 p-4 overflow-hidden flex flex-col gap-3 shadow-2xl z-10 animate-in slide-in-from-left duration-300"
+            className="relative w-[min(88vw,340px)] h-full bg-[#0B0B0C]/95 border-r border-white/10 p-4 overflow-hidden flex flex-col gap-3 shadow-2xl z-10 animate-in slide-in-from-left duration-300"
           >
             {/* Drawer Header with Close Button */}
             <div className="flex items-center justify-between pb-2 border-b border-white/10 shrink-0">
@@ -143,8 +143,8 @@ function AppLayout() {
             </div>
 
             {/* Active Drawer View Content */}
-            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar">
-              {mobileTab === 'nav' ? <LeftSidebar /> : <RightSidebar />}
+            <div className="flex-1 min-h-0 overflow-hidden">
+              {mobileTab === 'nav' ? <LeftSidebar inDrawer /> : <RightSidebar inDrawer />}
             </div>
           </div>
         </div>

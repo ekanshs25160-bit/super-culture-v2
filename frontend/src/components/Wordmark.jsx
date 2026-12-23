@@ -54,7 +54,7 @@ export default function Wordmark({ variant = 'compact', className = '' }) {
         <div className="animate-hero-enter flex flex-col items-start leading-[0.8] text-[#F4F4F2] max-w-full">
           {/* Top Line: "Super" italic */}
           <span
-            className="font-serif italic font-normal tracking-[-0.03em] leading-[0.8] text-[clamp(72px,13vw,220px)]"
+            className="font-serif italic font-normal tracking-[-0.03em] leading-[0.8] text-[clamp(44px,min(12vw,16vh),200px)]"
             style={{
               textShadow: '0 8px 30px rgba(0,0,0,0.6)',
             }}
@@ -64,7 +64,7 @@ export default function Wordmark({ variant = 'compact', className = '' }) {
 
           {/* Bottom Line: "culture" upright, offset right to interlock with Super */}
           <span
-            className="font-serif not-italic font-normal tracking-[-0.035em] leading-[0.8] pl-[0.34em] text-[clamp(72px,13vw,220px)]"
+            className="font-serif not-italic font-normal tracking-[-0.035em] leading-[0.8] pl-[0.34em] text-[clamp(44px,min(12vw,16vh),200px)]"
             style={{
               textShadow: '0 8px 30px rgba(0,0,0,0.6)',
             }}

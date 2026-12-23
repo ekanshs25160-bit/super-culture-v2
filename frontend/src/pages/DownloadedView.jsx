@@ -12,7 +12,7 @@ import {
   RefreshCw,
   HardDrive,
 } from 'lucide-react';
-import { PageHeader, EmptyState, TrackRow, ConfirmDialog } from '../components/shared';
+import { PageHeader, EmptyState, TrackRow, ConfirmDialog, AdaptiveButton } from '../components/shared';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useAudio } from '../hooks/useAudio';
 import { getOfflineAudioBlob, getOfflineStorageStats } from '../utils/indexedDbAudio';
@@ -158,7 +158,7 @@ export default function DownloadedView() {
   };
 
   return (
-    <div className="w-full h-full flex flex-col overflow-y-auto no-scrollbar px-2 py-1 pb-24">
+    <div className="@container w-full h-full flex flex-col overflow-y-auto overflow-x-hidden no-scrollbar px-2 py-1 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] lg:pb-28">
       <PageHeader
         title="Downloaded"
         meta="OFFLINE STORAGE"
@@ -170,32 +170,34 @@ export default function DownloadedView() {
       >
         {downloadedTracks.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            <AdaptiveButton
+              icon={Play}
+              label="Play All Offline"
+              shortLabel="Play"
+              ariaLabel="Play all offline tracks"
+              expandAt="@sm"
+              variant="primary"
+              iconClassName="fill-current"
               onClick={handlePlayAll}
-              aria-label="Play all offline tracks"
-              className="sc-pill px-4 py-1.5 bg-[#1ED760] hover:bg-[#22e868] text-[#0B0B0C] font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-md shrink-0"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-              <span>Play All</span>
-            </button>
+            />
 
-            <button
+            <AdaptiveButton
+              icon={Shuffle}
+              label="Shuffle Offline"
+              ariaLabel="Shuffle offline tracks"
+              expandAt="@md"
+              variant="secondary"
               onClick={handleShuffleOffline}
-              aria-label="Shuffle offline tracks"
-              className="sc-pill px-3.5 py-1.5 bg-white/10 hover:bg-white/20 text-[#F4F4F2] text-xs font-medium flex items-center gap-1.5 transition cursor-pointer shrink-0"
-            >
-              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Shuffle Offline</span>
-            </button>
+            />
 
-            <button
+            <AdaptiveButton
+              icon={Trash2}
+              label="Remove All"
+              ariaLabel="Remove all downloaded tracks"
+              expandAt="@md"
+              variant="danger"
               onClick={() => setShowRemoveAllConfirm(true)}
-              aria-label="Remove all downloaded tracks"
-              className="sc-pill px-3 py-1.5 bg-white/5 hover:bg-red-500/20 text-[#8A8A8E] hover:text-red-400 border border-white/10 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer shrink-0"
-            >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Remove All</span>
-            </button>
+            />
           </div>
         )}
       </PageHeader>
@@ -331,15 +333,15 @@ export default function DownloadedView() {
                   showDownload={true}
                 />
               </div>
-              <button
-                onClick={(e) => handleSaveFile(e, track)}
-                aria-label={`Save ${track.title} as audio file`}
+              <AdaptiveButton
+                icon={FileDown}
+                label="Save .m4a"
                 title="Save audio file (.m4a) to disk"
-                className="sc-pill min-h-[38px] px-3 py-1.5 bg-white/5 hover:bg-white/10 text-[#8A8A8E] hover:text-[#1ED760] text-xs flex items-center gap-1.5 transition cursor-pointer shrink-0 border border-white/10"
-              >
-                <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Save .m4a</span>
-              </button>
+                ariaLabel={`Save ${track.title} as audio file`}
+                expandAt="@md"
+                variant="ghost"
+                onClick={(e) => handleSaveFile(e, track)}
+              />
             </div>
           ))}
         </div>
